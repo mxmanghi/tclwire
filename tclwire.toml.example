@@ -67,6 +67,14 @@ request_memory_threshold = 1048576
 # chore = "examples/five_minute_chore.tcl"
 # chore_class = "FiveMinuteLogChore"
 
+# TclWire's built-in diagnostics chore has dedicated configuration because it
+# cooperates with a heartbeat in the main event loop. The generic chore above
+# is independent and can be enabled at the same time.
+# diagnostics_enabled = true
+# chore_interval_ms = 5000
+# diagnostics_interval_ms = 5000
+# diagnostics_watchdog_max_age_ms = 10000
+
 # Empty values preserve the runtime's current TLS defaults. Set these when
 # secure protocols should share one certificate and private key.
 certfile = ""

@@ -245,6 +245,34 @@ The server chore path is searched as:
 
 The runtime registers the chore with the stable name `server:default`.
 
+#### Built-in diagnostics server chore
+
+TclWire's built-in `::tclwire::DiagnosticChore` is implemented in
+`tcl/diagnostics.tcl`; there is no standalone `diagnostics_chore.tcl`. Enable
+it with its dedicated configuration so the runtime starts both the scheduler
+chore and the main-thread heartbeat:
+
+```toml
+[tclwire]
+diagnostics_enabled = true
+chore_interval_ms = 5000
+diagnostics_interval_ms = 5000
+diagnostics_watchdog_max_age_ms = 10000
+```
+
+`chore_interval_ms` controls the scheduler cadence and therefore how often the
+diagnostics chore runs. `diagnostics_interval_ms` controls the main event-loop
+heartbeat cadence. `diagnostics_watchdog_max_age_ms` is the age at which that
+heartbeat is considered stale.
+
+Do not configure `tcl/diagnostics.tcl` through the generic `chore` and
+`chore_class` fields. That would construct the chore without starting the
+heartbeat it monitors. The dedicated configuration registers the stable chore
+name `diagnostics`, samples event-loop, accounting, and TPBA state, stores the
+latest snapshot in `tsv`, and returns `{ok 1 snapshot <snapshot>}` from `run`.
+The result is visible in `::tclwire::chore status`, and console `STATUS` reports
+the chore's name, successful run count, and latest dispatch status.
+
 Server chores that need configuration should inherit from
 `::tclwire::ServerChore`. The scheduler passes a copied configuration envelope
 to those classes:
