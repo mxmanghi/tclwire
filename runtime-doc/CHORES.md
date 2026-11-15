@@ -32,6 +32,7 @@ The base class provides:
 
 ```tcl
 method name {}
+method last_result {}
 method wakeup {wakeup}
 method status {}
 ```
@@ -53,6 +54,14 @@ last_error <error-message>
 
 `last_result`, `last_error`, and `last_wakeup` appear after the corresponding
 events happen.
+
+`last_result` returns the value produced by the most recent successful `run`
+dispatched through `wakeup`, without exposing the status dictionary's
+representation. It raises an error before the first successful dispatch;
+calling `run` directly bypasses this bookkeeping. Empty results are valid, and
+a later skip or failure does not erase the last successful result. The value
+is opaque to the scheduler and is not merged into the wakeup or chore
+descriptor.
 
 ### `::tclwire::ApplicationChore`
 

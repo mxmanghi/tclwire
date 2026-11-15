@@ -26,6 +26,7 @@ nav:
       - Application Command Reference: manual/application-reference.md
       - Request API: manual/request-api.md
       - Response API: manual/response-api.md
+      - Chores: manual/chores.md
       - Console: manual/console.md
       - Logging: manual/logging.md
       - FTP and FTPS: manual/ftp.md

@@ -595,4 +595,15 @@ test console-client-status-1.1 {STATUS displays summary and host worker columns}
         [regexp -line {^  STATUS +\S} [::tclwire::console_client::help_text]]
 } -result {1 1 {{Application {Virtual hosts} Threads Busy} {default localhost 0 0}} 1}
 
+test console-client-status-1.2 {STATUS formats its chore report as a second matrix} -body {
+    set response [dict create chores [list \
+        [dict create name cache-cleanup runs 3 \
+            last_status [dict create ok 1 result [dict create cleaned 4]]] \
+        [dict create name snapshot-refresh runs 0 last_status not-run]]]
+    ::tclwire::console_client::chore_matrix_from_response $response
+} -result [list \
+    [list Chore Runs {Latest return status}] \
+    [list cache-cleanup 3 [dict create ok 1 result [dict create cleaned 4]]] \
+    [list snapshot-refresh 0 not-run]]
+
 cleanupTests

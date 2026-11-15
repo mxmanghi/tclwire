@@ -26,7 +26,7 @@ namespace eval ::tclwire::console_client {
     variable history_limit 200
     variable readline_eof 0
     variable commands {
-        STATUS    {Show uptime, virtual-host worker counts, and connection-agent totals.}
+        STATUS    {Show runtime, application worker, connection, and chore status.}
         PS        {List thread accounting and status.}
         SERVICES  {List running services with ports and descriptions.}
         CONN      {List connections; optionally filter by -port or -remote.}
@@ -49,6 +49,9 @@ namespace eval ::tclwire::console_client {
         hosts {Virtual hosts}
         threads Threads
         busy_threads Busy
+        name Chore
+        runs Runs
+        last_status {Latest return status}
         thread_id Thread
         status Status
         family Family
@@ -415,6 +418,12 @@ namespace eval ::tclwire::console_client {
         return $matrix
     }
 
+    proc chore_matrix_from_response {response} {
+        return [matrix_from_response [dict create \
+            columns {name runs last_status} \
+            rows [dict get $response chores]]]
+    }
+
     proc fallback_table {matrix} {
         set widths {}
         foreach row $matrix {
@@ -477,6 +486,15 @@ namespace eval ::tclwire::console_client {
                     puts [status_preamble [dict get $response summary]]
                 }
                 print_table $response
+                if {[dict get $response command] eq "STATUS" &&
+                        [dict exists $response chores]} {
+                    if {[llength [dict get $response chores]] == 0} {
+                        puts "\nChores: none registered"
+                    } else {
+                        puts "\nChores:"
+                        puts [fallback_table [chore_matrix_from_response $response]]
+                    }
+                }
             }
             ok {
                 puts [dict get $response message]

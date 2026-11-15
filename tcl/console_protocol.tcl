@@ -6,6 +6,7 @@ package require json
 package require json::write
 package require tclwire::constants 0.1
 package require tclwire::accounting 1.2
+package require tclwire::chore 0.1
 package require tclwire::logger::control 0.1
 package require tclwire::tpba::control 0.1
 
@@ -109,7 +110,8 @@ namespace eval ::tclwire::console {
             "\"message\":[json_string $message]"] ,]\}"
     }
 
-    proc table_message {command columns rows {extra {}} {object_extra {}}} {
+    proc table_message {command columns rows {extra {}} {object_extra {}} \
+            {object_array_extra {}}} {
         set fields [list \
             "\"ok\":true" \
             "\"type\":\"table\"" \
@@ -121,6 +123,9 @@ namespace eval ::tclwire::console {
         }
         dict for {key value} $object_extra {
             lappend fields "[json_string $key]:[json_object $value]"
+        }
+        dict for {key value} $object_array_extra {
+            lappend fields "[json_string $key]:[json_array_objects $value]"
         }
         return "\{[join $fields ,]\}"
     }
@@ -460,7 +465,7 @@ namespace eval ::tclwire::console {
     # Build a summary from snapshots. Pool ownership identifies applications
     # exactly, including applications that share hostnames on different services.
     # Aliases share one pool and therefore appear together on a single row.
-    proc status_table {config pools threads connections uptime} {
+    proc status_table {config pools threads connections uptime {chore_status {}}} {
         set rows {}
         set application_threads 0
         if {[dict exists $config applications]} {
@@ -515,7 +520,31 @@ namespace eval ::tclwire::console {
             uptime_seconds $uptime services $services application_threads $application_threads \
             connection_agents $connection_agents connection_workers $connection_workers]
         return [table_message STATUS {application_id hosts threads busy_threads} $rows \
-            {} [dict create summary $summary]]
+            {} [dict create summary $summary] \
+            [dict create chores [chore_report $chore_status]]]
+    }
+
+    # Reduce scheduler records to the stable fields exposed by STATUS. Keep the
+    # complete last dispatch status as a Tcl value: it contains either the
+    # latest return value and object status or the dispatch error information.
+    proc chore_report {runner_status} {
+        if {$runner_status eq {} || ![dict exists $runner_status running] ||
+                ![dict get $runner_status running] ||
+                ![dict exists $runner_status chores]} {
+            return {}
+        }
+        set rows {}
+        foreach record [dict get $runner_status chores] {
+            set last_status not-run
+            if {[dict exists $record last_status]} {
+                set last_status [dict get $record last_status]
+            }
+            lappend rows [dict create \
+                name [dict get $record name] \
+                runs [dict get $record status runs] \
+                last_status $last_status]
+        }
+        return $rows
     }
 
     # Fetch one broker snapshot rather than asking each application worker.
@@ -533,7 +562,8 @@ namespace eval ::tclwire::console {
         }
         return [status_table $active_config [dict get $response result pools] \
             [::tclwire::accounting get_threads_database] \
-            [::tclwire::accounting get_connections_database] $uptime]
+            [::tclwire::accounting get_connections_database] $uptime \
+            [::tclwire::chore status]]
     }
 
     proc dispatch {line} {

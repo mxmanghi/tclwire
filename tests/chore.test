@@ -88,6 +88,39 @@ test chore-1.2 {base chore class is abstract} -body {
     ::tclwire::Chore new
 } -returnCodes error -match glob -result "*abstract*"
 
+test chore-1.2d {last_result exposes the most recent successful run value} -body {
+    oo::class create ::tclwire::chore_test::ResultChore {
+        superclass ::tclwire::Chore
+
+        method run {wakeup} {
+            if {[dict exists $wakeup error]} {
+                error [dict get $wakeup error]
+            }
+            return [dict get $wakeup result]
+        }
+    }
+    set chore [::tclwire::chore_test::ResultChore new -name result-test]
+    try {
+        set before [catch {$chore last_result} message]
+        $chore wakeup [dict create result {}]
+        set empty_code [catch {$chore last_result} empty_result]
+        set expected [dict create processed 4]
+        $chore wakeup [dict create result $expected]
+        catch {$chore wakeup [dict create error failed]}
+        list \
+            $before \
+            [string match {*result-test*} $message] \
+            $empty_code \
+            $empty_result \
+            [$chore last_result]
+    } finally {
+        $chore destroy
+    }
+} -cleanup {
+    catch {::tclwire::chore_test::ResultChore destroy}
+    ::tclwire::chore_test::cleanup
+} -result [list 1 1 0 {} [dict create processed 4]]
+
 test chore-1.2a {application chore stores immutable context handles} -body {
     oo::class create ::tclwire::chore_test::ContextChore {
         superclass ::tclwire::ApplicationChore

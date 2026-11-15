@@ -36,6 +36,13 @@ oo::class create ::tclwire::Chore {
         return $name
     }
 
+    method last_result {} {
+        if {![dict exists $status last_result]} {
+            error "no successful run result is available for chore '$name'"
+        }
+        return [dict get $status last_result]
+    }
+
     method should_run {wakeup} {
         return 1
     }

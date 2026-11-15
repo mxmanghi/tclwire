@@ -30,6 +30,13 @@ allocated, and running workers; `Busy` counts allocated and running workers.
 Terminating workers are excluded. Aliases share an application pool and are
 listed together, so their worker counts are not added more than once.
 
+A second table lists the registered chores. Each row contains the chore's
+stable name, its successful run count, and its latest scheduler dispatch
+status. The latest status is `not-run` until the chore receives its first wakeup;
+afterward it contains either the return value and object status or the error
+reported by the scheduler. When the scheduler has no registered chores, the
+client prints `Chores: none registered`.
+
 Connection agents are open or closing protocol-agent objects. Console clients,
 pending accepts without an agent, and retained closed/failed records are excluded.
 Connection workers are the threads hosting those agents; one worker can host
@@ -37,9 +44,11 @@ several agents. These are runtime accounting counts, not OS process thread count
 
 `STATUS` accepts no arguments. Its JSON response uses the usual table format,
 with columns `application_id`, `hosts`, `threads`, and `busy_threads`, plus a
-`summary` object. Snapshots are collected sequentially and can overlap connection
-or thread turnover. The command queries the pool broker synchronously, so it is
-an inspection command, not an independent watchdog for a blocked broker.
+`summary` object and a `chores` array. Each item in `chores` has `name`, `runs`,
+and `last_status` fields. Snapshots are collected sequentially and can overlap
+connection, thread, or chore turnover. The command queries the pool broker and
+chore scheduler synchronously, so it is an inspection command, not an
+independent watchdog for a blocked subsystem.
 
 ## Source Material
 

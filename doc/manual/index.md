@@ -27,6 +27,7 @@ implementation documents while gradually building a coherent manual.
 - [Request API](request-api.md): `HttpRequest` methods and request-body access.
 - [Response API](response-api.md): response construction, helpers, files,
   redirects, ranges, and output behavior.
+- [Chores](chores.md): Timed tasks to be performed at specific times
 - [Console](console.md): Unix-domain control socket and administrative
   commands.
 - [Logging](logging.md): access logs, error logs, levels, diagnostics, and log

@@ -30,6 +30,11 @@ client prints these above a table of application IDs, virtual-host aliases,
 worker counts (`Threads`), and busy worker counts (`Busy`). Host aliases share
 one application pool. Configured applications with no workers remain visible.
 
+The client follows the application table with a chore report. It shows each
+registered chore's stable name, successful run count, and latest scheduler
+dispatch status. The latest status is `not-run` before the first wakeup and then
+contains the return value and object status, or dispatch error information.
+
 `Threads` includes created, idle, allocated, and running workers; `Busy` includes
 allocated and running workers. Terminating workers are excluded. Connection
 agents include open/closing agents, excluding console clients, pending accepts
@@ -37,9 +42,11 @@ without agents, and retained closed/failed records. One connection worker may
 host several agents. Uptime begins at successful runtime startup.
 
 Arguments: none. Commands are case-insensitive. The JSON table response adds a
-`summary` object and uses `application_id hosts threads busy_threads` columns.
-The command takes sequential accounting snapshots and synchronously queries
-the pool broker; it is not an independent watchdog.
+`summary` object, a `chores` array, and uses
+`application_id hosts threads busy_threads` columns. Chore rows contain
+`name`, `runs`, and `last_status`. The command takes sequential snapshots and
+synchronously queries the pool broker and chore scheduler; it is not an
+independent watchdog.
 
 ### `PS`
 

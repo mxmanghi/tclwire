@@ -435,6 +435,29 @@ test console-status-1.1 {STATUS formats long uptimes and distinguishes workers f
             [dict get $row threads] [dict get $row busy_threads]}]
 } -result {STATUS {12d 07:02:03} 3 2 5 {{secure example.org 1 0} {unused unused.example.org 0 0} {web {example.org, www.example.org} 4 2}}}
 
+test console-status-1.1a {STATUS reports registered chore runs and latest status} -body {
+    set last_status [dict create \
+        ok 1 \
+        result [dict create cleaned 4] \
+        status [dict create state ran runs 3 skips 1 failures 0]]
+    set chore_status [dict create running 1 chores [list \
+        [dict create name cache-cleanup \
+            status [dict create state ran runs 3 skips 1 failures 0] \
+            last_status $last_status] \
+        [dict create name snapshot-refresh \
+            status [dict create state idle runs 0 skips 0 failures 0]]]]
+    set response [::json::json2dict [::tclwire::console::status_table \
+        [dict create services {} applications {}] {} {} {} 10 $chore_status]]
+    set chores [dict get $response chores]
+    list \
+        [lmap chore $chores {dict get $chore name}] \
+        [lmap chore $chores {dict get $chore runs}] \
+        [dict get [lindex $chores 0] last_status] \
+        [dict get [lindex $chores 1] last_status]
+} -result [list {cache-cleanup snapshot-refresh} {3 0} \
+    [dict create ok 1 result [dict create cleaned 4] \
+        status [dict create state ran runs 3 skips 1 failures 0]] not-run]
+
 test console-status-1.2 {STATUS validates arguments and formats unavailable uptime} -body {
     set response [::json::json2dict [::tclwire::console dispatch {status extra}]]
     list [dict get $response command] [dict get $response error code] \
