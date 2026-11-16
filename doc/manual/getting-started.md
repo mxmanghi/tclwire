@@ -14,6 +14,10 @@ your deliberate act to have it preserved and nothing is copied into it (you can 
 the documentation to be copied with the CLI option `--force-docroot-seeding`).
 You may check the just created docroot content by visiting the URL `http://localhost:8990/`.
 
+These steps are enough for starting a purely static HTML web site. The TCP port from
+which you are serving this site can be controlled with option --httpport or with
+an equivalent parameter in the TOML format configuration file
+
 Tclwire supports out of the box also 2 more services: FTB and PROXY. You can fire
 the ftp service with the command
 ```sh
