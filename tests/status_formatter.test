@@ -1,0 +1,29 @@
+package require tcltest
+namespace import ::tcltest::*
+lappend auto_path [file dirname [file dirname [file normalize [info script]]]]
+package require tclwire::status_formatter 0.1
+
+test status-formatter-1.1 {explicit types use milliseconds without guessing string values} -body {
+    set formatter [::tclwire::StatusFormatter new]
+    try {
+        list [$formatter format_value 001] [$formatter format_value 42 integer] \
+            [$formatter format_value 1001 timestamp] \
+            [$formatter format_value 90061002 delta_time] \
+            [$formatter format_value -1001 delta_time] \
+            [$formatter format_value 0 timestamp] \
+            [$formatter format_value {} integer] \
+            [$formatter format_value broken timestamp]
+    } finally { $formatter destroy }
+} -result {001 42 {1970-01-01 00:00:01.001 UTC} {1d 01:01:01.002} {-0d 00:00:01.001} - - {broken (invalid timestamp)}}
+
+test status-formatter-1.2 {schemas reject typos and wrapping escapes control characters} -body {
+    set formatter [::tclwire::StatusFormatter new]
+    try {
+        list [catch {$formatter fields {count 3} {count number}}] \
+            [catch {$formatter wrap data 0}] \
+            [$formatter wrap "a\033b" 20] \
+            [dict get [lindex [$formatter fields {count 003}] 0] type]
+    } finally { $formatter destroy }
+} -result {1 1 {{a\u001bb}} string}
+
+cleanupTests

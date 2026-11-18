@@ -465,4 +465,22 @@ test console-status-1.2 {STATUS validates arguments and formats unavailable upti
         [::tclwire::console::format_uptime 0]
 } -result {STATUS bad_arguments unavailable {0d 00:00:00}}
 
+test console-chore-report-1.1 {typed fields retain string values through JSON and include dispatch errors} -body {
+    set record [dict create name cleanup class ::ExampleChore \
+        description {Clean cache entries} status [dict create runs 2] \
+        report_fields [list [dict create name identifier type string value 001] \
+            [dict create name every_ms type delta_time value 300000]] \
+        last_status [dict create ok 0 error "disk full\nretry later" errorcode {POSIX ENOSPC}]]
+    set reports [::tclwire::console::chore_report [dict create running 1 chores [list $record]]]
+    set decoded [::json::json2dict [::tclwire::console::chore_report_json $reports]]
+    set report [lindex $decoded 0]
+    set fields [dict get $report fields]
+    list [dict get $report description] \
+        [dict get [lindex $fields 0] value] \
+        [dict get [lindex $fields 1] type] \
+        [dict get [lindex $fields 2] name] \
+        [dict get [lindex $fields 2] value]
+} -result {{Clean cache entries} 001 delta_time dispatch.error {disk full
+retry later}}
+
 cleanupTests

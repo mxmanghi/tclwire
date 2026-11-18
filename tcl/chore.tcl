@@ -5,12 +5,13 @@
 package require TclOO
 package require Thread
 package require tclwire::constants 0.1
+package require tclwire::status_formatter 0.1
 
 namespace eval ::tclwire {}
 namespace eval ::tclwire::chores {}
 
 oo::class create ::tclwire::Chore {
-    variable name status
+    variable name status description status_variables
 
     constructor args {
         if {[info object class [self]] eq "::tclwire::Chore"} {
@@ -18,6 +19,7 @@ oo::class create ::tclwire::Chore {
         }
         array set options {
             -name {}
+            -description {}
         }
         foreach {option value} $args {
             if {![info exists options($option)]} {
@@ -30,10 +32,65 @@ oo::class create ::tclwire::Chore {
             set name [namespace tail [self class]]
         }
         set status [dict create state idle runs 0 skips 0 failures 0]
+        set description $options(-description)
+        set status_variables [dict create]
     }
 
     method name {} {
         return $name
+    }
+
+    # Subclasses may override this accessor or supply -description to next.
+    method description {} {
+        if {$description eq {}} { return [info object class [self]] }
+        return $description
+    }
+
+    # Explicitly opt instance variables into reporting. Do not enumerate all
+    # object variables: application configuration and logger handles are not
+    # useful public status and may contain private data.
+    method status_variable {variable_name {type string}} {
+        if {![regexp {^[a-zA-Z_][a-zA-Z0-9_]*$} $variable_name]} {
+            error "status variable must be a simple instance variable name"
+        }
+        set formatter [::tclwire::StatusFormatter new]
+        try { $formatter validate_type $type } finally { $formatter destroy }
+        dict set status_variables $variable_name $type
+        return
+    }
+
+    method status_variables {} {
+        return $status_variables
+    }
+
+    # Snapshot base bookkeeping and selected instance variables. Only known
+    # structured wakeup data is expanded; run results are opaque by contract.
+    # Override report_fields to expose structured results as additional fields.
+    method report_fields {} {
+        set values [dict create]
+        set types [dict create runs integer skips integer failures integer \
+            last_wakeup.sequence integer last_wakeup.now_ms timestamp \
+            last_wakeup.interval_ms delta_time]
+        dict for {key value} [my status] {
+            if {$key eq "last_wakeup"} {
+                dict for {field item} $value {
+                    dict set values last_wakeup.$field $item
+                }
+            } else {
+                dict set values $key $value
+            }
+        }
+        dict for {variable_name type} $status_variables {
+            upvar 0 [info object namespace [self]]::$variable_name instance_value
+            set current {}
+            if {[info exists instance_value] && ![array exists instance_value]} {
+                set current $instance_value
+            }
+            dict set values variable.$variable_name $current
+            dict set types variable.$variable_name $type
+        }
+        set formatter [::tclwire::StatusFormatter new]
+        try { return [$formatter fields $values $types] } finally { $formatter destroy }
     }
 
     method last_result {} {
@@ -85,6 +142,7 @@ oo::class create ::tclwire::TsvRecordingChore {
     constructor args {
         array set options {
             -name tsv_recording_chore
+            -description {}
             -key chore_events
             -every 1
         }
@@ -96,7 +154,9 @@ oo::class create ::tclwire::TsvRecordingChore {
         }
         set key $options(-key)
         set every $options(-every)
-        next -name $options(-name)
+        next -name $options(-name) -description $options(-description)
+        my status_variable key
+        my status_variable every integer
     }
 
     method should_run {wakeup} {
@@ -201,20 +261,26 @@ namespace eval ::tclwire::chore {
     # Runtime-only fields are added after registration: chore records receive an
     # object handle, and every wakeup stores last_status/last_wakeup for
     # inspection.
+
     proc normalize_chore_spec {spec} {
         if {[catch {dict size $spec}]} {
             error "chore spec must be a dictionary"
         }
-        set spec [dict merge [dict create \
-            name {} package {} file {} class {} args {} paths {} \
-            application_context {} server_context {}] $spec]
+        set spec [dict merge [dict create   name    {}      \
+                                            package {}      \
+                                            file    {}      \
+                                            class   {}      \
+                                            args    {}      \
+                                            paths   {}      \
+                                            application_context {} \
+                                            server_context {}] $spec]
         foreach field {name} {
             if {[string trim [dict get $spec $field]] eq {}} {
                 error "chore spec is missing $field"
             }
         }
-        if {[string trim [dict get $spec class]] eq {} &&
-                [string trim [dict get $spec file]] eq {}} {
+        if {[string trim [dict get $spec class]] eq {} &&   \
+            [string trim [dict get $spec file]] eq {}} {
             error "chore spec is missing class or file"
         }
         if {[catch {llength [dict get $spec paths]}]} {
@@ -577,7 +643,10 @@ namespace eval ::tclwire::chore {
         set chores {}
         foreach record $agent_chores {
             if {[dict exists $record object]} {
-                dict set record status [[dict get $record object] status]
+                set object [dict get $record object]
+                dict set record status [$object status]
+                dict set record description [$object description]
+                dict set record report_fields [$object report_fields]
             }
             dict unset record object
             lappend chores $record

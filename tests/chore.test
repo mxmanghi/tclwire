@@ -453,4 +453,58 @@ oo::class create RepeatedFileChore {
     removeFile repeated-file-chore.tcl
 } -result {2 ::tclwire::chores::RepeatedFileChore}
 
+test chore-report-1.1 {description and explicitly registered variables survive scheduler snapshots} -body {
+    try {
+        ::tclwire::chore start [dict create chore_interval_ms 1000] [list \
+            [dict create name custom class ::tclwire::TsvRecordingChore \
+                args {-description {Record periodic samples} -every 2 -key chore_test_events}] \
+            [dict create name default class ::tclwire::TsvRecordingChore \
+                args {-key chore_test_events}]]
+        set records [dict get [::tclwire::chore status] chores]
+        set fields {}
+        foreach field [dict get [lindex $records 0] report_fields] {
+            dict set fields [dict get $field name] $field
+        }
+        list [dict get [lindex $records 0] description] \
+            [dict get [lindex $records 1] description] \
+            [dict get $fields variable.every value] \
+            [dict get $fields variable.every type] \
+            [dict get $fields variable.key type]
+    } finally { ::tclwire::chore_test::cleanup }
+} -result {{Record periodic samples} ::tclwire::TsvRecordingChore 2 integer string}
+
+test chore-report-1.2 {registered variables are opt-in and expose their current values} -body {
+    oo::class create ::tclwire::chore_test::ReportingChore {
+        superclass ::tclwire::Chore
+        variable count secret
+        constructor {} {
+            next
+            set count 0
+            set secret private
+            my status_variable count integer
+            my status_variable missing
+        }
+        method run {wakeup} { incr count; return {disk full} }
+    }
+    set chore [::tclwire::chore_test::ReportingChore new]
+    try {
+        $chore wakeup [dict create sequence 1 now_ms 1000 interval_ms 500]
+        set fields {}
+        foreach field [$chore report_fields] {
+            dict set fields [dict get $field name] $field
+        }
+        list [dict get $fields variable.count value] \
+            [dict get $fields variable.missing type] \
+            [dict get $fields variable.missing value] \
+            [dict exists $fields variable.secret] \
+            [dict get $fields last_result value] \
+            [dict get $fields last_wakeup.now_ms type] \
+            [dict get $fields last_wakeup.interval_ms type] \
+            [catch {$chore status_variable count wrong}]
+    } finally {
+        $chore destroy
+        ::tclwire::chore_test::ReportingChore destroy
+    }
+} -result {1 string {} 0 {disk full} timestamp delta_time 1}
+
 cleanupTests

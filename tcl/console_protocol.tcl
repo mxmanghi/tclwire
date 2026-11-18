@@ -111,7 +111,7 @@ namespace eval ::tclwire::console {
     }
 
     proc table_message {command columns rows {extra {}} {object_extra {}} \
-            {object_array_extra {}}} {
+            {object_array_extra {}} {encoded_extra {}}} {
         set fields [list \
             "\"ok\":true" \
             "\"type\":\"table\"" \
@@ -126,6 +126,11 @@ namespace eval ::tclwire::console {
         }
         dict for {key value} $object_array_extra {
             lappend fields "[json_string $key]:[json_array_objects $value]"
+        }
+        # Callers use dedicated serializers for structured reports whose rows
+        # themselves contain arrays. Values here must already be encoded JSON.
+        dict for {key value} $encoded_extra {
+            lappend fields "[json_string $key]:$value"
         }
         return "\{[join $fields ,]\}"
     }
@@ -520,13 +525,13 @@ namespace eval ::tclwire::console {
             uptime_seconds $uptime services $services application_threads $application_threads \
             connection_agents $connection_agents connection_workers $connection_workers]
         return [table_message STATUS {application_id hosts threads busy_threads} $rows \
-            {} [dict create summary $summary] \
-            [dict create chores [chore_report $chore_status]]]
+            {} [dict create summary $summary] {} \
+            [dict create chores [chore_report_json [chore_report $chore_status]]]]
     }
 
-    # Reduce scheduler records to the stable fields exposed by STATUS. Keep the
-    # complete last dispatch status as a Tcl value: it contains either the
-    # latest return value and object status or the dispatch error information.
+    # Each chore carries a description and typed field rows. Legacy summary
+    # keys remain available to older clients, but the new client avoids printing
+    # the duplicated status dictionary embedded inside last_status.
     proc chore_report {runner_status} {
         if {$runner_status eq {} || ![dict exists $runner_status running] ||
                 ![dict get $runner_status running] ||
@@ -539,12 +544,60 @@ namespace eval ::tclwire::console {
             if {[dict exists $record last_status]} {
                 set last_status [dict get $record last_status]
             }
+            set description [dict get $record name]
+            if {[dict exists $record class]} { set description [dict get $record class] }
+            if {[dict exists $record description]} { set description [dict get $record description] }
+            set fields {}
+            if {[dict exists $record report_fields]} {
+                set fields [dict get $record report_fields]
+            } else {
+                # Older scheduler snapshots still get a field-per-row report.
+                set formatter [::tclwire::StatusFormatter new]
+                try {
+                    set fields [$formatter fields [dict get $record status] \
+                        [dict create runs integer skips integer failures integer]]
+                } finally { $formatter destroy }
+            }
+            if {$last_status ne "not-run" && [dict exists $last_status ok] &&
+                    ![dict get $last_status ok]} {
+                foreach key {error errorcode} {
+                    if {[dict exists $last_status $key]} {
+                        lappend fields [dict create name dispatch.$key type string \
+                            value [dict get $last_status $key]]
+                    }
+                }
+            }
             lappend rows [dict create \
                 name [dict get $record name] \
+                description $description fields $fields \
                 runs [dict get $record status runs] \
                 last_status $last_status]
         }
         return $rows
+    }
+
+    # Raw field values are JSON strings, even for typed integers. This preserves
+    # empty, leading-zero, and large values; the type tells clients how to render
+    # them without JSON number coercion or loss of precision.
+    proc chore_report_json {reports} {
+        set encoded {}
+        foreach report $reports {
+            set fields {}
+            foreach field [dict get $report fields] {
+                set parts {}
+                foreach key {name type value} {
+                    lappend parts "[json_string $key]:[json_string [dict get $field $key]]"
+                }
+                lappend fields "\{[join $parts ,]\}"
+            }
+            set parts [list "\"fields\":\[[join $fields ,]\]"]
+            lappend parts "\"runs\":[json_value [dict get $report runs]]"
+            foreach key {name description last_status} {
+                lappend parts "[json_string $key]:[json_string [dict get $report $key]]"
+            }
+            lappend encoded "\{[join $parts ,]\}"
+        }
+        return "\[[join $encoded ,]\]"
     }
 
     # Fetch one broker snapshot rather than asking each application worker.

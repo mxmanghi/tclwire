@@ -134,10 +134,56 @@ oo::class create ::tclwire::DiagnosticChore {
         set max_age_ms $options(-maxage_ms)
         set last_alert_sequence {}
         set last_ok_sequence    {}
+        my status_variable max_age_ms delta_time
+        my status_variable last_alert_sequence
+        my status_variable last_ok_sequence integer
         set probes [list [::tclwire::EventLoopProbe new]    \
                          [::tclwire::AccountingProbe new]   \
                          [::tclwire::TpbaProbe new]]
         set logger [::tclwire::logger::Client new default]
+    }
+
+    method description {} {
+        return "Monitor the main event-loop heartbeat and sample runtime health."
+    }
+
+    # The diagnostic run result is a structured snapshot with its own schema.
+    # Expose the heartbeat and event-loop measurements individually rather than
+    # repeating the potentially large broker snapshot inside one status value.
+    method report_fields {} {
+        set fields {}
+        foreach field [next] {
+            if {[dict get $field name] ne "last_result"} { lappend fields $field }
+        }
+        if {[catch {my last_result} result] || ![dict exists $result snapshot]} {
+            return $fields
+        }
+        set snapshot [dict get $result snapshot]
+        set values {}
+        set types {}
+        foreach path {{heartbeat} {probes event_loop} {probes accounting}} {
+            if {![dict exists $snapshot {*}$path]} { continue }
+            dict for {key value} [dict get $snapshot {*}$path] {
+                set name [join [concat $path $key] .]
+                # Accounting status distributions are dictionaries by contract.
+                if {$key in {thread_status connection_status}} {
+                    dict for {state count} $value {
+                        dict set values $name.$state $count
+                        dict set types $name.$state integer
+                    }
+                } else {
+                    dict set values $name $value
+                    if {[string match *_ms $key]} {
+                        dict set types $name delta_time
+                    } elseif {[string is entier -strict $value]} {
+                        dict set types $name integer
+                    }
+                }
+            }
+        }
+        set formatter [::tclwire::StatusFormatter new]
+        try { return [concat $fields [$formatter fields $values $types]] } \
+        finally { $formatter destroy }
     }
 
     destructor {

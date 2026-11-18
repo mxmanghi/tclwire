@@ -16,6 +16,8 @@ oo::class create FiveMinuteLogChore {
         next {*}$args
         set every_ms 300000
         set last_run_ms 0
+        my status_variable every_ms delta_time
+        my status_variable last_run_ms timestamp
         set logger [::tclwire::logger::Client new chore]
         catch {
             ::tclwire::configuration tree [my server_config] \
@@ -27,6 +29,10 @@ oo::class create FiveMinuteLogChore {
         if {[info object isa object $logger]} {
             catch {$logger destroy}
         }
+    }
+
+    method description {} {
+        return "Log the registered pools and their workers every five minutes."
     }
 
     method log_error {message {level info}} {

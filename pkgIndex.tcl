@@ -239,6 +239,8 @@ package ifneeded tclwire::tpba::control 0.1 [subst {
     source [list [file join $dir tcl tpba_control.tcl]]
 }]
 
+package ifneeded tclwire::status_formatter 0.1 [list source [file join $dir tcl status_formatter.tcl]]
+
 package ifneeded tclwire::chore 0.1 [subst {
     package require tclwire::constants 0.1
     source [list [file join $dir tcl chore.tcl]]

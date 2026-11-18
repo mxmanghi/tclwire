@@ -63,6 +63,95 @@ a later skip or failure does not erase the last successful result. The value
 is opaque to the scheduler and is not merged into the wakeup or chore
 descriptor.
 
+## Descriptions and typed status reports
+
+Every chore provides `description`, defaulting to its fully qualified TclOO
+class name. Supply `-description` to the base constructor, or override the
+accessor. Register relevant scalar instance variables after calling `next`:
+
+```tcl
+oo::class create CacheCleanupChore {
+    superclass ::tclwire::Chore
+    variable every_ms last_run_ms removed
+
+    constructor args {
+        next -description {Remove expired cache entries} {*}$args
+        set every_ms 300000
+        set last_run_ms 0
+        set removed 0
+        my status_variable every_ms delta_time
+        my status_variable last_run_ms timestamp
+        my status_variable removed integer
+    }
+
+    method run {wakeup} {
+        set last_run_ms [dict get $wakeup now_ms]
+        # Perform cleanup and update removed here.
+        return $removed
+    }
+}
+```
+
+The root class owns the `status_variables` dictionary mapping registered variable
+names to types. `status_variables` returns that schema; `status_variable name
+?type?` registers or updates one entry, defaulting to `string`. Valid types:
+
+| Type | Input | Display |
+| --- | --- | --- |
+| `string` | Any Tcl value | Text, wrapped without guessing its structure |
+| `integer` | Integer | Decimal integer |
+| `timestamp` | Unix epoch milliseconds | `2026-11-18 16:00:00.000 UTC` |
+| `delta_time` | Signed milliseconds | `0d 00:05:00.000` |
+
+Empty values display as `-`; timestamp zero also means not yet recorded. Invalid
+numeric measurements are shown with an explicit invalid-type annotation. Unknown
+type names are rejected during registration. Variables must have simple names;
+arrays and missing variables report unavailable values. Unregistered variables,
+including configuration and logger objects, are not inspected.
+
+`report_fields` returns rows shaped as `dict create name ... type ... value ...`.
+The default implementation reports lifecycle status, individual `last_wakeup`
+fields, and registered variables under `variable.<name>`. It does not alter the
+existing `status` or `last_result` APIs. Run results remain opaque strings; a
+two-word string must not accidentally become a dictionary in the report.
+
+Override `report_fields` and call `next` to customize structured results. For
+example, filter the `last_result` row and append typed rows for specific result
+keys. The built-in `DiagnosticChore` does this for heartbeat, event-loop, and
+accounting measurements instead of dumping its entire broker snapshot. Dispatch
+errors are added by the console even if failure occurred in `should_run`.
+
+Scheduler snapshots include `description` and `report_fields`. Console `STATUS`
+turns these into a separate 80-column report per chore, avoiding a wide table
+containing nested dictionaries. Raw values remain available through the JSON
+`fields` array; legacy `runs` and `last_status` remain for existing clients.
+
+### Reusing the formatter
+
+`tclwire::status_formatter 0.1` has no dependency on chores, the console, or the
+threading runtime. Other components can use it directly:
+
+```tcl
+package require tclwire::status_formatter 0.1
+set formatter [::tclwire::StatusFormatter new]
+try {
+    set fields [$formatter fields \
+        [dict create queue_length 12 elapsed_ms 12345 message {Ready for work}] \
+        [dict create queue_length integer elapsed_ms delta_time]]
+    puts [$formatter render $fields 80]
+} finally {
+    $formatter destroy
+}
+```
+
+`format_value value ?type?` formats a single value; `fields values ?types?`
+builds typed rows from a flat dictionary; `render fields ?width?` produces the
+bounded report (default width 80, minimum 40). `wrap text width` handles multiline
+text and escapes terminal control characters. Widths count Tcl characters;
+wide Unicode glyphs may occupy more terminal columns.
+
+## Application and server chores
+
 ### `::tclwire::ApplicationChore`
 
 Concrete application chores may inherit from `::tclwire::ApplicationChore`

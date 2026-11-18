@@ -595,15 +595,29 @@ test console-client-status-1.1 {STATUS displays summary and host worker columns}
         [regexp -line {^  STATUS +\S} [::tclwire::console_client::help_text]]
 } -result {1 1 {{Application {Virtual hosts} Threads Busy} {default localhost 0 0}} 1}
 
-test console-client-status-1.2 {STATUS formats its chore report as a second matrix} -body {
+test console-client-status-1.2 {STATUS renders each legacy chore as a separate bounded report} -body {
     set response [dict create chores [list \
         [dict create name cache-cleanup runs 3 \
             last_status [dict create ok 1 result [dict create cleaned 4]]] \
         [dict create name snapshot-refresh runs 0 last_status not-run]]]
-    ::tclwire::console_client::chore_matrix_from_response $response
-} -result [list \
-    [list Chore Runs {Latest return status}] \
-    [list cache-cleanup 3 [dict create ok 1 result [dict create cleaned 4]]] \
-    [list snapshot-refresh 0 not-run]]
+    set report [::tclwire::console_client::chore_reports_from_response $response 60]
+    list [string match {*Chore: cache-cleanup*} $report] \
+        [string match {*Chore: snapshot-refresh*} $report] \
+        [string match {*not-run*} $report] \
+        [expr {[tcl::mathfunc::max {*}[lmap line [split $report \n] {string length $line}]] <= 60}]
+} -result {1 1 1 1}
+
+test console-client-status-1.3 {typed chore reports format timestamps and wrap multiline values} -body {
+    set response [dict create chores [list [dict create name cleanup \
+        description {Clean expired cache entries} fields [list \
+            [dict create name last_run type timestamp value 1000] \
+            [dict create name interval type delta_time value 300000] \
+            [dict create name error type string value "first line\n[string repeat x 140]"]]]]]
+    set report [::tclwire::console_client::chore_reports_from_response $response 70]
+    list [string match {*Clean expired cache entries*} $report] \
+        [string match {*1970-01-01 00:00:01.000 UTC*} $report] \
+        [string match {*0d 00:05:00.000*} $report] \
+        [expr {[tcl::mathfunc::max {*}[lmap line [split $report \n] {string length $line}]] <= 70}]
+} -result {1 1 1 1}
 
 cleanupTests

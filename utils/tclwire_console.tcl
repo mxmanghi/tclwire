@@ -14,6 +14,7 @@ package require json
 package require tclreadline
 package require tclwire::runtime 0.1
 package require tclwire::configuration_tree 0.1
+package require tclwire::status_formatter 0.1
 
 namespace eval ::tclwire::console_client {
     variable socket_path [file normalize /tmp/tclwire.sock]
@@ -418,10 +419,29 @@ namespace eval ::tclwire::console_client {
         return $matrix
     }
 
-    proc chore_matrix_from_response {response} {
-        return [matrix_from_response [dict create \
-            columns {name runs last_status} \
-            rows [dict get $response chores]]]
+    # Render chores independently, with bounded-width multiline values. Keep a
+    # fallback for older servers that only supply the three summary fields.
+    proc chore_reports_from_response {response {width 80}} {
+        set formatter [::tclwire::StatusFormatter new]
+        set reports {}
+        try {
+            foreach chore [dict get $response chores] {
+                set description [dict get $chore name]
+                if {[dict exists $chore description]} {
+                    set description [dict get $chore description]
+                }
+                if {[dict exists $chore fields]} {
+                    set fields [dict get $chore fields]
+                } else {
+                    set fields [$formatter fields [dict remove $chore name] \
+                        [dict create runs integer]]
+                }
+                set heading [join [$formatter wrap \
+                    "Chore: [dict get $chore name]\n$description" $width] \n]
+                lappend reports "$heading\n[$formatter render $fields $width]"
+            }
+        } finally { $formatter destroy }
+        return [join $reports \n\n]
     }
 
     proc fallback_table {matrix} {
@@ -491,8 +511,7 @@ namespace eval ::tclwire::console_client {
                     if {[llength [dict get $response chores]] == 0} {
                         puts "\nChores: none registered"
                     } else {
-                        puts "\nChores:"
-                        puts [fallback_table [chore_matrix_from_response $response]]
+                        puts "\n[chore_reports_from_response $response]"
                     }
                 }
             }

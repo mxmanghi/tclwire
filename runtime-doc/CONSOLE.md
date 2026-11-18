@@ -31,9 +31,11 @@ worker counts (`Threads`), and busy worker counts (`Busy`). Host aliases share
 one application pool. Configured applications with no workers remain visible.
 
 The client follows the application table with a chore report. It shows each
-registered chore's stable name, successful run count, and latest scheduler
-dispatch status. The latest status is `not-run` before the first wakeup and then
-contains the return value and object status, or dispatch error information.
+registered chore's stable name and description, followed by its own vertical
+field/value report. Descriptions default to the implementing class. Counters,
+wakeup fields, and registered instance variables are shown individually with
+typed formatting; long values and multiline errors wrap to 80 characters.
+See [CHORES.md](CHORES.md) for the reporting API and reusable formatter.
 
 `Threads` includes created, idle, allocated, and running workers; `Busy` includes
 allocated and running workers. Terminating workers are excluded. Connection
@@ -44,7 +46,9 @@ host several agents. Uptime begins at successful runtime startup.
 Arguments: none. Commands are case-insensitive. The JSON table response adds a
 `summary` object, a `chores` array, and uses
 `application_id hosts threads busy_threads` columns. Chore rows contain
-`name`, `runs`, and `last_status`. The command takes sequential snapshots and
+`name`, `description`, and a `fields` array containing `name`, `type`, and raw
+string `value` for each measurement. Legacy `runs` and `last_status` keys are
+retained for existing clients. The command takes sequential snapshots and
 synchronously queries the pool broker and chore scheduler; it is not an
 independent watchdog.
 
