@@ -247,6 +247,13 @@ namespace eval ::tclwire::envs::rivet {
                 }
             }
         }
+        dict for {canonical entry} [$request environment_overrides] {
+            lassign $entry name value
+            if {[dict exists $environment $canonical]} {
+                set name $canonical
+            }
+            dict set environment $name $value
+        }
         return $environment
     }
 
@@ -1700,6 +1707,67 @@ namespace eval ::tclwire::envs::rivet {
         }
 
         proc ::rivet::apache_table {args} {
+            lassign $args operation table key
+            switch -exact -- $operation {
+                "get" {
+                    if {$table in {headers_in headers_out subprocess_env}} {
+                        if {[llength $args] != 3} {
+                            error "wrong # args: should be \"::rivet::apache_table get $table key\""
+                        }
+                        if {$table eq "headers_in"} {
+                            set request [::tclwire::app::request]
+                            return [$request header $key]
+                        }
+                        if {$table eq "subprocess_env"} {
+                            dict for {name value} [::tclwire::envs::rivet::request_environment] {
+                                if {[string equal -nocase $name $key]} {
+                                    return $value
+                                }
+                            }
+                            return {}
+                        }
+                        set response [::tclwire::io response_descriptor]
+                        foreach header [dict get $response headers] {
+                            lassign $header name value
+                            if {[string equal -nocase $name $key]} {
+                                return $value
+                            }
+                        }
+                    }
+                }
+                "set" {
+                    if {$table ni {headers_in headers_out subprocess_env}} {
+                        error "apache_table set is not implemented for table '$table'"
+                    }
+                    switch -exact -- [llength $args] {
+                        3 { set pairs $key }
+                        4 { set pairs [lrange $args 2 3] }
+                        default {
+                            error "wrong # args: should be \"::rivet::apache_table set $table key value\" or \"::rivet::apache_table set $table list\""
+                        }
+                    }
+                    if {$table eq "headers_in"} {
+                        set request [::tclwire::app::request]
+                        return [$request set_headers $pairs]
+                    }
+                    if {$table eq "subprocess_env"} {
+                        set request [::tclwire::app::request]
+                        return [$request set_environment_overrides $pairs]
+                    }
+                    if {[llength $pairs] % 2 != 0} {
+                        error "list must have even number of elements"
+                    }
+                    foreach {name value} $pairs {
+                        ::tclwire::http::io::validate_header $name $value
+                    }
+                    foreach {name value} $pairs {
+                        ::tclwire::http::io header set $name $value
+                    }
+                }
+                default {
+                    error "wrong command: command '$operation' not implemented"
+                }
+            }
             return {}
         }
 

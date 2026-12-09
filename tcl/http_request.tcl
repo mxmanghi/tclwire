@@ -194,6 +194,7 @@ oo::class create ::tclwire::CookieJar {
 oo::class create ::tclwire::HttpRequest {
     variable request
     variable cookie_jar
+    variable environment_overrides
     variable multipart_parts_cache
     variable multipart_parts_cached
 
@@ -214,6 +215,7 @@ oo::class create ::tclwire::HttpRequest {
         }
         set request $request_descriptor
         set cookie_jar {}
+        set environment_overrides {}
         set multipart_parts_cache {}
         set multipart_parts_cached 0
     }
@@ -430,11 +432,47 @@ oo::class create ::tclwire::HttpRequest {
         return $default_value
     }
 
+    method set_headers {pairs} {
+        set count [llength $pairs]
+        if {$count % 2 != 0} {
+            error "list must have even number of elements"
+        }
+        if {$count == 0} {
+            return
+        }
+
+        set headers [my headers]
+        foreach {name value} $pairs {
+            dict set headers [string tolower $name] $value
+        }
+        if {$cookie_jar ne {} && [dict exists $headers cookie] &&
+                [dict get $headers cookie] ne [my header cookie]} {
+            $cookie_jar destroy
+            set cookie_jar {}
+        }
+        dict set request headers $headers
+        return
+    }
+
+    method environment_overrides {} {
+        return $environment_overrides
+    }
+
+    method set_environment_overrides {pairs} {
+        if {[llength $pairs] % 2 != 0} {
+            error "list must have even number of elements"
+        }
+        foreach {name value} $pairs {
+            dict set environment_overrides [string toupper $name] [list $name $value]
+        }
+        return
+    }
+
     method cookie_jar {} {
         # Lazily parse Cookie only if application code asks for cookies.
         #
-        # Pivot: the wire-level Cookie header becomes a mutable request-scoped
-        # CookieJar object.  Mutating this jar does not change the original
+        # The Cookie header becomes a mutable request-scoped
+        # CookieJar object.  Mutating this jar does not change the request
         # headers; it gives application code a convenient cookie collection to
         # inspect or serialize.
         if {$cookie_jar eq {}} {
