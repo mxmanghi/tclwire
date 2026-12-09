@@ -293,6 +293,34 @@ Cookies may be appended as `Set-Cookie` headers:
 
 Cookie names, values, paths, and expiration values are validated.
 
+## Headers Retained on Response Replacement
+
+Rivet's `apache_table get/set err_headers_out` manages a separate transaction-scoped
+collection. It survives `::tclwire::io response` replacement and is included in
+successful responses as well as errors. Batch `set` validates all entries before
+emitting any header events.
+
+Internally, `http_header` events accept `table err_headers_out`; omission selects
+ordinary response headers. Both the worker output bridge and connection transaction
+keep the tables separate. The ordinary `response_descriptor` and the descriptor
+passed to `prepare_response` continue to contain ordinary headers only. Connection
+output combines retained fields followed by ordinary fields whose names do not
+occur in the retained table. Matching is case-insensitive; every ordinary occurrence
+of a retained name is omitted. Repeated fields within either winning table remain
+intact. This precedence does not mutate either source table.
+
+Before destroying an aborted, uncommitted transaction, the connection agent copies
+its retained headers into the generated 500 response. Errors after commitment still
+close the connection. For responses with status >= 400, retained representation and
+transport fields (`Content-Length`, `Transfer-Encoding`, `Content-Type`,
+`Content-Encoding`, `Content-Range`, `Trailer`, `Connection`, `Keep-Alive`, `Upgrade`)
+are omitted before precedence is applied, so they cannot describe the abandoned
+response body or suppress the replacement's headers. Ordinary headers
+supplied by the error handler remain authoritative for its representation.
+
+Both tables are cleared for a new transaction. This does not implement Apache's
+internal redirect or subrequest lifecycle.
+
 ## Removing a Response Body
 
 An application can discard pending response data with:

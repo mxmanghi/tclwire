@@ -127,14 +127,23 @@ namespace eval ::tclwire::http::io {
         return $cookie
     }
 
-    proc header_set {name value} {
+    # Internal setter: callers must validate name and value before calling.
+    # Batch callers may validate all fields before applying any changes.
+    # err_headers_out is stored independently and survives response replacement.
+    proc header_set {name value {table headers_out}} {
         variable headers
         reset_if_needed
         if {![::tclwire::io::accepting_output]} {
             return
         }
-        validate_header $name $value
-
+        if {$table eq "err_headers_out"} {
+            ::tclwire::io::send_event http_header {} \
+                [dict create action set name $name value $value table $table]
+            return $value
+        }
+        if {$table ne "headers_out"} {
+            error "unknown HTTP response header table: $table"
+        }
         set updated {}
         foreach header $headers {
             if {![matching_header [lindex $header 0] $name]} {
@@ -202,6 +211,11 @@ namespace eval ::tclwire::http::io {
                 if {[llength $args] != 2} {
                     error {wrong # args: should be "::tclwire::http::io header set name value"}
                 }
+                reset_if_needed
+                if {![::tclwire::io::accepting_output]} {
+                    return
+                }
+                validate_header {*}$args
                 return [header_set {*}$args]
             }
             add {

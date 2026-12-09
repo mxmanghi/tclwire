@@ -216,9 +216,10 @@ oo::class create ::tclwire::HttpConnectionAgent {
             # assuming that response_status, response_reason and response_headers
             # properties are all defined in the transaction object
 
-            foreach v {response_status response_reason response_headers} {
+            foreach v {response_status response_reason} {
                 set $v [$transaction get $v]
             }
+            set response_headers [my effective_response_headers $transaction]
             set head [$protocol_session build_response  $response_status    \
                                                         $response_reason {} \
                                                         binary $response_headers binary 1]
@@ -470,6 +471,7 @@ oo::class create ::tclwire::HttpConnectionAgent {
         $transaction set response_status    200
         $transaction set response_reason    OK
         $transaction set response_headers   {}
+        $transaction set err_headers_out    {}
         $transaction set response_body_mode text
         # Implicit responses start as text, but the first output event may
         # switch this to binary before any metadata or body bytes are committed.
@@ -563,9 +565,34 @@ oo::class create ::tclwire::HttpConnectionAgent {
         return $value
     }
 
+    # Retained names shadow every ordinary occurrence, case-insensitively.
+    # Preserve repetitions within the winning table (for example Set-Cookie).
+    method merge_response_headers {retained ordinary} {
+        set names {}
+        foreach header $retained {
+            dict set names [string tolower [my header_name $header]] 1
+        }
+        set headers $retained
+        foreach header $ordinary {
+            if {![dict exists $names [string tolower [my header_name $header]]]} {
+                lappend headers $header
+            }
+        }
+        return $headers
+    }
+
+    # Keep both tables separate until a consumer needs the effective headers.
+    method effective_response_headers {transaction} {
+        set retained [$transaction get err_headers_out]
+        if {[$transaction get response_status] >= 400} {
+            set retained [::tclwire::http::errors::retained_headers $retained]
+        }
+        return [my merge_response_headers $retained [$transaction get response_headers]]
+    }
+
     method response_header_values {transaction name} {
         set values {}
-        foreach header [$transaction get response_headers] {
+        foreach header [my effective_response_headers $transaction] {
             if {[string equal -nocase [my header_name $header] $name]} {
                 lappend values [my header_value $header]
             }
@@ -619,8 +646,16 @@ oo::class create ::tclwire::HttpConnectionAgent {
             error "invalid HTTP response header"
         }
 
+        set table response_headers
+        if {[dict exists $flags table]} {
+            switch -- [dict get $flags table] {
+                headers_out {}
+                err_headers_out { set table err_headers_out }
+                default { error "unknown HTTP response header table" }
+            }
+        }
         set headers {}
-        foreach header [$transaction get response_headers] {
+        foreach header [$transaction get $table] {
             if {$action in {set remove} &&
                     [string equal -nocase [my header_name $header] $name]} {
                 continue
@@ -637,7 +672,7 @@ oo::class create ::tclwire::HttpConnectionAgent {
                 error "unknown HTTP header operation: $action"
             }
         }
-        $transaction set response_headers $headers
+        $transaction set $table $headers
         my chunked_response $transaction
         return
     }
@@ -653,7 +688,7 @@ oo::class create ::tclwire::HttpConnectionAgent {
             [$transaction get response_status] \
             [$transaction get response_reason] \
             [$transaction get response_encoding] \
-            [$transaction get response_headers] \
+            [my effective_response_headers $transaction] \
             [$transaction get response_body_mode]]
         if {![my write_output $response_head]} {
             error "failed to write HTTP response headers"
@@ -750,9 +785,10 @@ oo::class create ::tclwire::HttpConnectionAgent {
         my log_application_response_abort $transaction $reason $options
         set response_state [$transaction get response_state]
         set head_only [my head_only $transaction]
+        set retained [$transaction get err_headers_out]
         my finish_transaction $transaction_id
         if {$response_state eq "preparing"} {
-            my send_error 500 {} $head_only
+            my send_error 500 {} $head_only $retained
         } else {
             my close
         }
@@ -1016,14 +1052,16 @@ oo::class create ::tclwire::HttpConnectionAgent {
                         "no_body event arrived after response bytes were sent"
                     return
                 }
-                set response_headers {}
-                foreach response_header [$transaction get response_headers] {
-                    if {![string equal -nocase \
-                            [my header_name $response_header] Content-Length]} {
-                        lappend response_headers $response_header
+                foreach table {response_headers err_headers_out} {
+                    set response_headers {}
+                    foreach response_header [$transaction get $table] {
+                        if {![string equal -nocase \
+                                [my header_name $response_header] Content-Length]} {
+                            lappend response_headers $response_header
+                        }
                     }
+                    $transaction set $table $response_headers
                 }
-                $transaction set response_headers $response_headers
                 $transaction set response_body {}
             }
             flush {
@@ -1141,7 +1179,7 @@ oo::class create ::tclwire::HttpConnectionAgent {
                 set content_encoding [$transaction get response_encoding]
                 set status           [$transaction get response_status]
                 set reason           [$transaction get response_reason]
-                set headers          [$transaction get response_headers]
+                set headers          [my effective_response_headers $transaction]
                 set body_mode        [$transaction get response_body_mode]
                 set head_only        [my head_only $transaction]
                 set descriptor       [my finish_transaction $transaction_id]
@@ -1201,8 +1239,11 @@ oo::class create ::tclwire::HttpConnectionAgent {
         return
     }
 
-    method send_error {status {context {}} {head_only 0}} {
+    method send_error {status {context {}} {head_only 0} {retained {}}} {
         set error_response [::tclwire::http::errors response $status $context]
+        dict set error_response headers [my merge_response_headers \
+            [::tclwire::http::errors::retained_headers $retained] \
+            [dict get $error_response headers]]
         set response [$protocol_session build_response \
             [dict get $error_response status] \
             [dict get $error_response reason] \

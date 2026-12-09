@@ -1710,7 +1710,7 @@ namespace eval ::tclwire::envs::rivet {
             lassign $args operation table key
             switch -exact -- $operation {
                 "get" {
-                    if {$table in {headers_in headers_out subprocess_env notes}} {
+                    if {$table in {headers_in headers_out err_headers_out subprocess_env notes}} {
                         if {[llength $args] != 3} {
                             error "wrong # args: should be \"::rivet::apache_table get $table key\""
                         }
@@ -1731,7 +1731,11 @@ namespace eval ::tclwire::envs::rivet {
                             return {}
                         }
                         set response [::tclwire::io response_descriptor]
-                        foreach header [dict get $response headers] {
+                        set headers [dict get $response headers]
+                        if {$table eq "err_headers_out"} {
+                            set headers [::tclwire::io::retained_headers]
+                        }
+                        foreach header $headers {
                             lassign $header name value
                             if {[string equal -nocase $name $key]} {
                                 return $value
@@ -1740,7 +1744,7 @@ namespace eval ::tclwire::envs::rivet {
                     }
                 }
                 "set" {
-                    if {$table ni {headers_in headers_out subprocess_env notes}} {
+                    if {$table ni {headers_in headers_out err_headers_out subprocess_env notes}} {
                         error "apache_table set is not implemented for table '$table'"
                     }
                     switch -exact -- [llength $args] {
@@ -1765,11 +1769,13 @@ namespace eval ::tclwire::envs::rivet {
                     if {[llength $pairs] % 2 != 0} {
                         error "list must have even number of elements"
                     }
+
+                    # all headers must be validated and in case set if all of them are valid
                     foreach {name value} $pairs {
                         ::tclwire::http::io::validate_header $name $value
                     }
                     foreach {name value} $pairs {
-                        ::tclwire::http::io header set $name $value
+                        ::tclwire::http::io::header_set $name $value $table
                     }
                 }
                 default {

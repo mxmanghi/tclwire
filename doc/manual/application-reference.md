@@ -239,3 +239,34 @@ set location "/products/$product?$query"
 `::tclwire::tools` is initialized and cleared by the worker for each request.
 Its exported URL commands are appropriate for compatibility-oriented
 applications; new TclOO handlers can generally prefer `$request absolute_url`.
+
+### Rivet headers retained on errors
+
+Rivet applications can retain selected headers when an uncommitted response is
+replaced, including when TclWire generates a fallback 500:
+
+```tcl
+::rivet::apache_table set err_headers_out X-Request-ID $request_id
+::rivet::apache_table set err_headers_out {X-Service TclWire Cache-Control no-store}
+set request_id [::rivet::apache_table get err_headers_out X-Request-ID]
+```
+
+This table is separate from `headers_out`, uses case-insensitive names, and is
+cleared at the end of each transaction. Batch setters validate all pairs before
+changing any entries. Retained headers are also included on successful responses.
+Replacing ordinary response metadata does not clear them. At output,
+`err_headers_out` takes precedence: all ordinary fields with a matching name
+(case-insensitively) are omitted. Each table remains independently readable.
+Repeated fields within the winning table are preserved, including `Set-Cookie`.
+This precedence rule is a TclWire policy rather than Apache's duplicate-preserving
+combination of the two tables.
+
+For error responses (status 400 or greater), retained `Content-Length`,
+`Transfer-Encoding`, `Content-Type`, `Content-Encoding`, `Content-Range`, `Trailer`,
+`Connection`, `Keep-Alive`, and `Upgrade` fields are omitted: the error response
+must supply its own representation and framing. Set such error-specific fields in
+ordinary `headers_out` instead. Once a response is committed, errors still close
+the connection rather than replacing the response.
+
+This supports retention within one TclWire transaction, not Apache internal
+redirect or subrequest semantics.

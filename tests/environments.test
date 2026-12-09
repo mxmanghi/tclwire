@@ -696,6 +696,42 @@ test rivet-1.2aa3 {rivet apache_table gets and sets outgoing response headers} -
     }
 } -result {seeded {} {first value} {} {} 1 1 {{X-MULTI replaced} {X-Batch {two words}} {x-seed updated}} 6}
 
+test rivet-1.2aa3a {err_headers_out is independent, batch validated and transaction scoped} -body {
+    set receiver [::tclwire::environment_test::OutputReceiver new]
+    set ::tclwire::environment_test::events {}
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::io begin [::thread::id] $receiver 340
+        ::rivet::apache_table set headers_out X-Test ordinary
+        ::rivet::apache_table set err_headers_out {X-Test retained X-Other original}
+        set invalid [catch {
+            ::rivet::apache_table set err_headers_out {X-Other changed {bad name} invalid}
+        }]
+        set injection [catch {
+            ::rivet::apache_table set err_headers_out X-Test "bad\r\nInjected: yes"
+        }]
+        set odd [catch {::rivet::apache_table set err_headers_out {X-Test changed trailing}}]
+        set before [list [::rivet::apache_table get headers_out x-test] \
+            [::rivet::apache_table get err_headers_out x-test]]
+        ::tclwire::io response 500 {Internal Server Error} {{Content-Type: text/plain}}
+        set after [list [::rivet::apache_table get headers_out X-Test] \
+            [::rivet::apache_table get err_headers_out X-Test] \
+            [::rivet::apache_table get err_headers_out X-Other]]
+        ::tclwire::io end
+        ::tclwire::io begin [::thread::id] $receiver 341
+        set fresh [::rivet::apache_table get err_headers_out X-Test]
+        ::tclwire::io end
+        update
+        list $invalid $injection $odd $before $after $fresh
+    } finally {
+        catch {::tclwire::io end}
+        $receiver destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {1 1 1 {ordinary retained} {{} retained original} {}}
+
 test rivet-1.2aa4 {rivet apache_table notes are case-insensitive and request-scoped} -body {
     set request [::tclwire::HttpRequest new {}]
     set next_request [::tclwire::HttpRequest new {}]

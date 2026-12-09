@@ -2038,5 +2038,124 @@ encoding = "utf-8"
     removeFile $download_config
 } -result {1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1}
 
+test http-retained-headers-1.1 {retained headers survive replacement and fallback errors on the wire} -setup {
+set retained_application [makeFile {
+    package require tclwire::application 0.1
+    oo::class create ::tclwire::http_connection_test::RetainedApplication {
+        superclass ::tclwire::CApplication
+        method handle_request {request} {
+            set path [$request path]
+            if {$path ne "/fresh"} {
+                # Internal setter receives known-valid fields, as from apache_table.
+                ::tclwire::http::io::header_set X-Retained yes err_headers_out
+                ::tclwire::http::io header set X-Ordinary original
+                ::tclwire::http::io header add x-retained shadowed-first
+                ::tclwire::http::io header add X-RETAINED shadowed-second
+            }
+            switch -- $path {
+                /replace {
+                    ::tclwire::io response 404 {Not Found} \
+                        {{Content-Type: text/plain} {x-retained: shadowed-replacement}}
+                    ::tclwire::io out missing
+                    return
+                }
+                /cookies {
+                    ::tclwire::http::io header add Set-Cookie ordinary=1
+                    ::tclwire::http::io header add set-cookie ordinary=2
+                    ::tclwire::http::io::header_set Set-Cookie retained=1 err_headers_out
+                    ::tclwire::io::send_event http_header {} \
+                        [dict create table err_headers_out action add name set-cookie value retained=2]
+                    ::tclwire::http::io header add X-Repeat first
+                    ::tclwire::http::io header add x-repeat second
+                }
+                /fail {
+                    ::tclwire::http::io::header_set Content-Type application/old err_headers_out
+                    ::tclwire::http::io::header_set Content-Encoding gzip err_headers_out
+                    ::tclwire::http::io::header_set Content-Length 999 err_headers_out
+                    ::tclwire::io out abandoned
+                    error "replace this response"
+                }
+                /committed {
+                    ::tclwire::http::io header set Transfer-Encoding chunked
+                    ::tclwire::io out partial
+                    ::tclwire::io flush
+                    error "cannot replace committed response"
+                }
+                /chunked { ::tclwire::http::io header set Transfer-Encoding chunked }
+            }
+            ::tclwire::io out ok
+        }
+    }
+} retained-application.tcl]
+    set retained_config [makeFile [format {
+[tclwire]
+default_application = "localhost"
+docroot = "%s"
+logfile = "%s"
+[http]
+enabled = true
+port = 8990
+[http.localhost]
+class = "::tclwire::http_connection_test::RetainedApplication"
+file = "%s"
+docroot = "%s"
+encoding = "utf-8"
+} $project_root $::tclwire::http_connection_test::logfile \
+    $retained_application $project_root] retained-config.toml]
+} -body {
+    ::tclwire::runtime start [list --config $retained_config --logerr $::tclwire::http_connection_test::logerr]
+    set results {}
+    foreach {method path status retained ordinary} {
+        GET /normal 200 1 1
+        GET /replace 404 1 0
+        GET /fail 500 1 0
+        HEAD /fail 500 1 0
+        GET /cookies 200 1 1
+        GET /chunked 200 1 1
+        GET /committed 200 1 1
+        GET /fresh 200 0 0
+    } {
+        set response [::tclwire::http_connection_test::request \
+            "$method $path HTTP/1.1\r\nHost: localhost\r\n\r\n"]
+        ::tclwire::test::parse_http_response $response headers body
+        lappend results [expr {
+            [string match "HTTP/1.1 $status *" $headers] &&
+            [regexp -nocase {X-Retained: yes} $headers] == $retained &&
+            [regexp -all -nocase {X-Retained:} $headers] == $retained &&
+            [string first shadowed $headers] < 0 &&
+            [regexp -nocase {X-Ordinary: original} $headers] == $ordinary}]
+        if {$path eq "/cookies"} {
+            lappend results [expr {
+                [regexp -all -nocase {Set-Cookie:} $headers] == 2 &&
+                [string first ordinary= $headers] < 0 &&
+                [string first retained=1 $headers] >= 0 &&
+                [string first retained=2 $headers] >= 0 &&
+                [regexp -all -nocase {X-Repeat:} $headers] == 2}]
+        }
+        if {$path eq "/committed"} {
+            lappend results [expr {
+                [string first partial $body] >= 0 &&
+                [string first "HTTP/1.1 500" $response] < 0 &&
+                ![string match "*0\r\n\r\n" $body]}]
+        }
+        if {$path eq "/fail"} {
+            lappend results [expr {
+                ![regexp -nocase {Content-Encoding:|application/old|Content-Length: 999} $headers] &&
+                [string first abandoned $body] < 0}]
+            if {$method eq "HEAD"} {
+                lappend results [expr {$body eq {}}]
+            } else {
+                regexp -nocase {Content-Length: ([0-9]+)} $headers -> length
+                lappend results [expr {$length == [string length $body]}]
+            }
+        }
+    }
+    set results
+} -cleanup {
+    ::tclwire::http_connection_test::cleanup
+    removeFile $retained_application
+    removeFile $retained_config
+} -result {1 1 1 1 1 1 1 1 1 1 1 1 1 1}
+
 ::tclwire::http_connection_test::cleanup
 cleanupTests

@@ -11,6 +11,22 @@ namespace eval ::tclwire::http::errors {
     variable catalog_path [file normalize [file join \
         [file dirname [file dirname [info script]]] http_error_messages.json]]
 
+    # These fields describe the discarded representation or its transport.
+    # A replacement error response must construct them from its own body.
+    proc retained_headers {headers} {
+        set retained {}
+        foreach header $headers {
+            set name [string tolower [string trim [lindex [split $header :] 0]]]
+            if {$name in {content-length transfer-encoding content-type
+                    content-encoding content-range trailer connection keep-alive
+                    upgrade}} {
+                continue
+            }
+            lappend retained $header
+        }
+        return $retained
+    }
+
     proc default_catalog {} {
         return [dict create \
             000 [dict create reason "Internal Server Error" \

@@ -41,12 +41,14 @@ namespace eval ::tclwire::io {
     variable output_buffer {}
     variable output_body_mode {}
     variable response_metadata {}
+    variable err_headers_out {}
     variable application_request {}
     variable application_object {}
     variable response_prepared 0
     variable delegated_source 0
 
     proc begin {thread_id agent_id tx_id} {
+        variable err_headers_out
         variable delegated_source
         variable active
         variable response_state
@@ -64,6 +66,7 @@ namespace eval ::tclwire::io {
         if {$active} {
             error "an application output transaction is already active"
         }
+        set err_headers_out {}
         set connection_thread_id $thread_id
         set connection_agent_id  $agent_id
         set transaction_id       $tx_id
@@ -85,6 +88,7 @@ namespace eval ::tclwire::io {
     }
 
     proc end {} {
+        variable err_headers_out
         variable active
         variable response_state
         variable connection_thread_id
@@ -98,6 +102,7 @@ namespace eval ::tclwire::io {
         variable application_object
         variable response_prepared
 
+        set err_headers_out {}
         set active 0
         set response_state inactive
         set connection_thread_id {}
@@ -233,17 +238,25 @@ namespace eval ::tclwire::io {
         return $formatted
     }
 
+    # Separate from response_metadata so replacing a response cannot erase it.
+    proc retained_headers {} {
+        variable err_headers_out
+        return $err_headers_out
+    }
+
     # header_change is the validated payload of an http_header output event.
-    # Its action field is set, add, or remove; name is an HTTP field name; and
-    # set/add additionally carry value.  The HTTP application-I/O helper has
-    # already rejected invalid names and CR/LF-bearing values before it emits
-    # this event, so this routine only applies the change to the local response
-    # descriptor used by prepare_response.
+    # Its optional table selects err_headers_out instead of ordinary headers.
+    # The HTTP helper has already rejected invalid names and CR/LF values.
+    # Record the operation locally; retained fields remain separate from the
+    # ordinary descriptor passed to prepare_response.
     proc record_header_event {header_change} {
         variable response_metadata
+        variable err_headers_out
         set action [dict get $header_change action]
         set name [dict get $header_change name]
-        set headers [dict get $response_metadata headers]
+        set retained [expr {[dict exists $header_change table] &&
+            [dict get $header_change table] eq "err_headers_out"}]
+        set headers [expr {$retained ? $err_headers_out : [dict get $response_metadata headers]}]
         set updated {}
         foreach header $headers {
             if {$action in {set remove} &&
@@ -255,13 +268,17 @@ namespace eval ::tclwire::io {
         if {$action in {set add}} {
             lappend updated [list $name [dict get $header_change value]]
         }
-        dict set response_metadata headers $updated
+        if {$retained} {
+            set err_headers_out $updated
+        } else {
+            dict set response_metadata headers $updated
+        }
         return
     }
 
     proc streaming_response {} {
         variable response_metadata
-        foreach header [dict get $response_metadata headers] {
+        foreach header [concat [dict get $response_metadata headers] [retained_headers]] {
             if {[string equal -nocase [lindex $header 0] Transfer-Encoding] &&
                     [string equal -nocase [string trim [lindex $header 1]] chunked]} {
                 return 1
