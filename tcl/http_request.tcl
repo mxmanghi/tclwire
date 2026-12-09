@@ -195,6 +195,7 @@ oo::class create ::tclwire::HttpRequest {
     variable request
     variable cookie_jar
     variable environment_overrides
+    variable notes
     variable multipart_parts_cache
     variable multipart_parts_cached
 
@@ -216,6 +217,7 @@ oo::class create ::tclwire::HttpRequest {
         set request $request_descriptor
         set cookie_jar {}
         set environment_overrides {}
+        set notes {}
         set multipart_parts_cache {}
         set multipart_parts_cached 0
     }
@@ -464,6 +466,24 @@ oo::class create ::tclwire::HttpRequest {
         }
         foreach {name value} $pairs {
             dict set environment_overrides [string toupper $name] [list $name $value]
+        }
+        return
+    }
+
+    method note {name} {
+        set key [string tolower $name]
+        if {[dict exists $notes $key]} {
+            return [dict get $notes $key]
+        }
+        return {}
+    }
+
+    method set_notes {pairs} {
+        if {[llength $pairs] % 2 != 0} {
+            error "list must have even number of elements"
+        }
+        foreach {name value} $pairs {
+            dict set notes [string tolower $name] $value
         }
         return
     }

@@ -1710,13 +1710,17 @@ namespace eval ::tclwire::envs::rivet {
             lassign $args operation table key
             switch -exact -- $operation {
                 "get" {
-                    if {$table in {headers_in headers_out subprocess_env}} {
+                    if {$table in {headers_in headers_out subprocess_env notes}} {
                         if {[llength $args] != 3} {
                             error "wrong # args: should be \"::rivet::apache_table get $table key\""
                         }
                         if {$table eq "headers_in"} {
                             set request [::tclwire::app::request]
                             return [$request header $key]
+                        }
+                        if {$table eq "notes"} {
+                            set request [::tclwire::app::request]
+                            return [$request note $key]
                         }
                         if {$table eq "subprocess_env"} {
                             dict for {name value} [::tclwire::envs::rivet::request_environment] {
@@ -1736,7 +1740,7 @@ namespace eval ::tclwire::envs::rivet {
                     }
                 }
                 "set" {
-                    if {$table ni {headers_in headers_out subprocess_env}} {
+                    if {$table ni {headers_in headers_out subprocess_env notes}} {
                         error "apache_table set is not implemented for table '$table'"
                     }
                     switch -exact -- [llength $args] {
@@ -1753,6 +1757,10 @@ namespace eval ::tclwire::envs::rivet {
                     if {$table eq "subprocess_env"} {
                         set request [::tclwire::app::request]
                         return [$request set_environment_overrides $pairs]
+                    }
+                    if {$table eq "notes"} {
+                        set request [::tclwire::app::request]
+                        return [$request set_notes $pairs]
                     }
                     if {[llength $pairs] % 2 != 0} {
                         error "list must have even number of elements"

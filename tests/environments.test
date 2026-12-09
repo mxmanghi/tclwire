@@ -696,6 +696,31 @@ test rivet-1.2aa3 {rivet apache_table gets and sets outgoing response headers} -
     }
 } -result {seeded {} {first value} {} {} 1 1 {{X-MULTI replaced} {X-Batch {two words}} {x-seed updated}} 6}
 
+test rivet-1.2aa4 {rivet apache_table notes are case-insensitive and request-scoped} -body {
+    set request [::tclwire::HttpRequest new {}]
+    set next_request [::tclwire::HttpRequest new {}]
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request]
+        set single [::rivet::apache_table set notes Mode initial]
+        set batch [::rivet::apache_table set notes {MODE updated Label {two words}}]
+        set invalid [catch {::rivet::apache_table set notes {Mode wrong trailing}}]
+        set notes_result [list $single $batch $invalid \
+            [::rivet::apache_table get notes mode] \
+            [::rivet::apache_table get notes LABEL]]
+        ::tclwire::app::end_request
+        ::tclwire::app::begin_request [dict create request $next_request]
+        lappend notes_result [::rivet::apache_table get notes Mode]
+    } finally {
+        ::tclwire::app::end_request
+        $next_request destroy
+        $request destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{} {} 1 updated {two words} {}}
+
 test rivet-1.2ab {rivet catch and try rethrow abort and exit control flow} -body {
     catch {::tclwire::envs::rivet uninstall}
     catch {namespace delete ::Rivet}
