@@ -242,6 +242,45 @@ applications; new TclOO handlers can generally prefer `$request absolute_url`.
 
 ### Rivet headers retained on errors
 
+TclWire requires complete `::rivet::apache_table` subcommand names, such as
+`get`, `set`, `exists`, `names`, `array_get`, and `clear`; shortened subcommands are rejected.
+
+`::rivet::apache_table names <table>` returns a Tcl list of names for any of the
+five supported tables and rejects extra arguments. Request headers and notes
+use their stored lowercase names; response headers retain their stored casing
+and duplicate entries. For `subprocess_env`, the list contains the fixed CGI
+names, names derived from request headers, and custom entries, deduplicated
+case-insensitively. Enumeration does not resolve values or populate the
+environment cache. Fixed names such as `SCRIPT_FILENAME` are listed even when
+their values are unavailable for the current request.
+
+`::rivet::apache_table array_get <table>` returns a flat Tcl list of alternating
+names and values. Empty values and duplicate response-header entries are
+preserved. The result can be passed to `array set`, which retains the last value
+for repeated keys. For `subprocess_env`, values are resolved without populating
+the cache; unavailable entries are omitted and explicit overrides take
+precedence. Missing or extra arguments raise an error.
+
+The `headers_in` table is read-only. Attempts to set request headers raise an
+error; request headers and parsed cookies are not changed.
+
+`::rivet::apache_table clear <table>` removes all entries from a writable table
+and returns an empty string. Clearing an empty table is harmless. `headers_in`
+rejects clearing. Clearing either response-header table leaves the other table
+and response status unchanged. Clearing `subprocess_env` removes overrides and
+cached values and suppresses lazy defaults for the remainder of the request,
+including subsequent `load_env` calls. Explicit `set` calls can add entries
+again; the next request starts with normal lazy defaults. Missing or extra
+arguments raise an error.
+
+The `subprocess_env` table resolves generated values lazily for `get`, `exists`,
+and `::rivet::env`. Explicitly set values take precedence, including empty
+values. Only an explicit `::rivet::load_env` call materializes the full generated
+environment and copies it into the requested Tcl array. Materialized values are
+reused for the rest of the request; subsequent explicit setters still take
+precedence. Environment state is separate from the request descriptor and is
+discarded with the request.
+
 Rivet applications can retain selected headers when an uncommitted response is
 replaced, including when TclWire generates a fallback 500:
 

@@ -641,21 +641,38 @@ test rivet-1.2aa1 {rivet apache_table get reads request headers case-insensitive
     }
 } -result {example.test {one, two} {} 1 1}
 
-test rivet-1.2aa2 {rivet apache_table set updates request headers and refreshes cookies} -body {
+test rivet-1.2aa1a {apache_table get checks arity before table handling} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach args {{get} {get notes} {get notes key extra} \
+                {get headers_in key extra extra} {get unknown} {get unknown key extra}} {
+            set code [catch {::rivet::apache_table {*}$args} message]
+            lappend result [list $code $message]
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [lrepeat 6 [list 1 \
+    {wrong # args: should be "::rivet::apache_table get tablename key"}]]
+
+test rivet-1.2aa2 {rivet headers_in is immutable including descriptor and parsed cookies} -body {
     set request [::tclwire::HttpRequest new [dict create \
         headers [dict create host example.test cookie session=old]]]
     try {
         ::tclwire::envs::rivet install
         ::tclwire::app::begin_request [dict create request $request]
-        set before [[$request cookie_jar] get session]
-        set single [::rivet::apache_table set headers_in X-Custom first]
-        set batch [::rivet::apache_table set headers_in \
-            {Cookie session=new x-custom second X-CUSTOM {last value}}]
-        set invalid [catch {::rivet::apache_table set headers_in {Host invalid trailing}}]
-        list $before $single $batch $invalid \
-            [::rivet::apache_table get headers_in HOST] \
-            [$request header X-Custom] \
-            [[$request cookie_jar] get session]
+        set before [$request snapshot]
+        set jar [$request cookie_jar]
+        set single [catch {::rivet::apache_table set headers_in Host changed} message]
+        set batch [catch {::rivet::apache_table set headers_in {Cookie session=new Host changed}}]
+        set direct [catch {$request set_headers {Host changed}}]
+        list $single $message $batch $direct \
+            [expr {$before eq [$request snapshot]}] \
+            [expr {$jar eq [$request cookie_jar]}] [$jar get session]
     } finally {
         ::tclwire::app::end_request
         $request destroy
@@ -663,7 +680,7 @@ test rivet-1.2aa2 {rivet apache_table set updates request headers and refreshes 
         catch {namespace delete ::Rivet}
         catch {namespace delete ::rivet}
     }
-} -result {old {} {} 1 example.test {last value} new}
+} -result {1 {apache_table headers_in is read-only} 1 1 1 1 old}
 
 test rivet-1.2aa3 {rivet apache_table gets and sets outgoing response headers} -body {
     set receiver [::tclwire::environment_test::OutputReceiver new]
@@ -756,6 +773,378 @@ test rivet-1.2aa4 {rivet apache_table notes are case-insensitive and request-sco
         catch {namespace delete ::rivet}
     }
 } -result {{} {} 1 updated {two words} {}}
+
+test rivet-1.2aa5 {apache_table exists tests presence across all five tables} -body {
+    set application [::tclwire::CApplication new \
+        [dict create docroot $project_root encoding utf-8 package tclwire::application hosts localhost]]
+    set descriptor [dict create method GET path / headers [dict create host example.test x-present value x-empty {} x-zero 0]]
+    set request [::tclwire::HttpRequest new $descriptor]
+    set receiver [::tclwire::environment_test::OutputReceiver new]
+    set ::tclwire::environment_test::events {}
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_application [dict create application $application]
+        ::tclwire::app::begin_request [dict create request $request request_descriptor $descriptor]
+        ::tclwire::io begin [::thread::id] $receiver 342
+        set result {}
+        foreach table {notes headers_in headers_out err_headers_out subprocess_env} {
+            if {$table ne "headers_in"} {
+                ::rivet::apache_table set $table {X-Present value X-Empty {} X-Zero 0}
+            }
+            lappend result [list \
+                [::rivet::apache_table exists $table x-PRESENT] \
+                [::rivet::apache_table exists $table x-EMPTY] \
+                [::rivet::apache_table exists $table X-ZERO] \
+                [::rivet::apache_table exists $table X-Missing]]
+        }
+        ::rivet::headers add X-Duplicate {}
+        ::rivet::headers add X-Duplicate second
+        ::rivet::apache_table set notes {} {}
+        lappend result \
+            [::rivet::apache_table exists headers_out x-duplicate] \
+            [::rivet::apache_table exists err_headers_out X-Duplicate] \
+            [::rivet::apache_table exists subprocess_env request_method] \
+            [::rivet::apache_table exists notes {}] \
+            [::rivet::apache_table exists notes x-empty]
+        set result
+    } finally {
+        catch {::tclwire::io end}
+        update
+        ::tclwire::app::end_request
+        ::tclwire::app::end_application
+        $receiver destroy
+        $request destroy
+        $application destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{1 1 1 0} {1 1 1 0} {1 1 1 0} {1 1 1 0} {1 1 1 0} 1 0 1 1 1}
+
+test rivet-1.2aa5a {apache_table requires complete subcommands} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach operation {g ge s se e ex exi exis exist n na nam name a ar arr arra array array_ array_g array_ge c cl cle clea} {
+            set code [catch {::rivet::apache_table $operation notes key} message]
+            lappend result [expr {$code == 1 && $message eq \
+                "wrong command: command '$operation' not implemented"}]
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [lrepeat 25 1]
+
+test rivet-1.2aa6 {apache_table exists rejects wrong arity and invalid or ambiguous tables} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach args {{exists} {exists notes} {exists notes key extra} \
+                {exists notes key extra extra} {exists unknown key} {exists headers_ key}} {
+            lappend result [catch {::rivet::apache_table {*}$args} message] $message
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [list \
+    1 {wrong # args: should be "::rivet::apache_table option tablename ?args?"} \
+    1 {wrong # args: should be "::rivet::apache_table exists tablename key"} \
+    1 {wrong # args: should be "::rivet::apache_table exists tablename key"} \
+    1 {wrong # args: should be "::rivet::apache_table option tablename ?args?"} \
+    1 {bad notes|headers_in|headers_out|err_header_out|subprocess_env "unknown": must be notes, headers_in, headers_out, err_headers_out, or subprocess_env} \
+    1 {ambiguous notes|headers_in|headers_out|err_header_out|subprocess_env "headers_": must be notes, headers_in, headers_out, err_headers_out, or subprocess_env}]
+
+test rivet-1.2aa7 {apache_table names enumerates request and response tables including duplicates} -body {
+    set request [::tclwire::HttpRequest new [dict create headers {host example.test x-empty {}}]]
+    set receiver [::tclwire::environment_test::OutputReceiver new]
+    set ::tclwire::environment_test::events {}
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request]
+        ::tclwire::io begin [::thread::id] $receiver 343
+        set result [list [::rivet::apache_table names notes] \
+            [::rivet::apache_table names headers_out] \
+            [::rivet::apache_table names err_headers_out]]
+        ::rivet::apache_table set notes {Mode value Empty {}}
+        ::rivet::headers add X-Multi first
+        ::rivet::headers add x-multi {}
+        ::rivet::apache_table set err_headers_out X-Retained {}
+        lappend result [::rivet::apache_table names headers_in] \
+            [::rivet::apache_table names notes] \
+            [::rivet::apache_table names headers_out] \
+            [::rivet::apache_table names err_headers_out]
+        set result
+    } finally {
+        catch {::tclwire::io end}
+        update
+        ::tclwire::app::end_request
+        $receiver destroy
+        $request destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{} {} {} {host x-empty} {mode empty} {X-Multi x-multi} X-Retained}
+
+test rivet-1.2aa8 {subprocess_env names includes CGI names and overrides without resolving values} -body {
+    set request [::tclwire::HttpRequest new [dict create headers \
+        {host example.test content-type text/plain content-length 0 x-test one x_test two}]]
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request]
+        # There is no application context and no method or path to resolve.
+        set before [$request snapshot]
+        ::rivet::apache_table set subprocess_env {request_method PATCH http_host {} Custom_Key {} CUSTOM_KEY last}
+        set names [::rivet::apache_table names subprocess_env]
+        list $names [dict size [$request environment_cache]] \
+            [expr {$before eq [$request snapshot]}] \
+            [::rivet::apache_table get subprocess_env custom_key]
+    } finally {
+        ::tclwire::app::end_request
+        $request destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{SERVER_SOFTWARE DOCUMENT_ROOT REQUEST_METHOD REQUEST_URI SCRIPT_NAME SERVER_PROTOCOL QUERY_STRING REMOTE_ADDR REMOTE_PORT HTTPS SCRIPT_FILENAME HTTP_HOST CONTENT_TYPE CONTENT_LENGTH HTTP_X_TEST CUSTOM_KEY} 0 1 last}
+
+test rivet-1.2aa9 {apache_table names rejects missing and extra arguments and invalid tables} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach args {{names} {names notes extra} {names notes extra extra}} {
+            lappend result [catch {::rivet::apache_table {*}$args} message] $message
+        }
+        foreach table {unknown headers_} {
+            lappend result [catch {::rivet::apache_table names $table}]
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [list \
+    1 {wrong # args: should be "::rivet::apache_table names tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table names tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table names tablename"} 1 1]
+
+test rivet-1.2aa10 {apache_table array_get returns flat pairs preserving empty values and duplicates} -body {
+    set request [::tclwire::HttpRequest new [dict create headers {host example.test x-empty {}}]]
+    set receiver [::tclwire::environment_test::OutputReceiver new]
+    set ::tclwire::environment_test::events {}
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request]
+        ::tclwire::io begin [::thread::id] $receiver 344
+        set result [list [::rivet::apache_table array_get notes] \
+            [::rivet::apache_table array_get headers_out] \
+            [::rivet::apache_table array_get err_headers_out]]
+        ::rivet::apache_table set notes [list Mode {two words} Empty {} List {a {b c}}]
+        ::rivet::headers add X-Multi {first value}
+        ::rivet::headers add X-Multi {}
+        ::rivet::apache_table set err_headers_out X-Retained {retained value}
+        lappend result [::rivet::apache_table array_get headers_in] \
+            [::rivet::apache_table array_get notes] \
+            [::rivet::apache_table array_get headers_out] \
+            [::rivet::apache_table array_get err_headers_out]
+        set result
+    } finally {
+        catch {::tclwire::io end}
+        update
+        ::tclwire::app::end_request
+        $receiver destroy
+        $request destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [list {} {} {} {host example.test x-empty {}} \
+    [list mode {two words} empty {} list {a {b c}}] \
+    [list X-Multi {first value} X-Multi {}] [list X-Retained {retained value}]]
+
+test rivet-1.2aa11 {subprocess_env array_get resolves a snapshot without populating the cache} -body {
+    set application [::tclwire::CApplication new \
+        [dict create docroot $project_root encoding utf-8 package tclwire::application hosts localhost]]
+    # Exercise an unavailable generated value without depending on filesystem mapping.
+    oo::objdefine $application method local_path {path} { return {} }
+    set descriptor [dict create method GET path / headers {host example.test x-empty {}}]
+    set request [::tclwire::HttpRequest new $descriptor]
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_application [dict create application $application]
+        ::tclwire::app::begin_request [dict create request $request request_descriptor $descriptor]
+        set before [$request snapshot]
+        ::rivet::apache_table set subprocess_env {request_method PATCH Custom_Key {two words} Empty {}}
+        set pairs [::rivet::apache_table array_get subprocess_env]
+        array set values $pairs
+        set result [list $values(REQUEST_METHOD) $values(HTTP_HOST) \
+            $values(HTTP_X_EMPTY) $values(Custom_Key) $values(Empty) \
+            [info exists values(SCRIPT_FILENAME)] \
+            [expr {[llength $pairs] == 2 * [array size values]}] \
+            [dict size [$request environment_cache]] \
+            [expr {$before eq [$request snapshot]}]]
+        ::rivet::load_env loaded
+        ::rivet::apache_table set subprocess_env {REQUEST_METHOD DELETE Custom_Key {}}
+        array unset values
+        array set values [::rivet::apache_table array_get subprocess_env]
+        lappend result $values(REQUEST_METHOD) $values(Custom_Key) $loaded(REQUEST_METHOD)
+        set result
+    } finally {
+        ::tclwire::app::end_request
+        ::tclwire::app::end_application
+        $request destroy
+        $application destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {PATCH example.test {} {two words} {} 0 1 0 1 DELETE {} PATCH}
+
+test rivet-1.2aa12 {apache_table array_get rejects wrong arity and invalid tables} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach args {{array_get} {array_get notes extra} {array_get notes extra extra}} {
+            lappend result [catch {::rivet::apache_table {*}$args} message] $message
+        }
+        foreach table {unknown headers_} {
+            lappend result [catch {::rivet::apache_table array_get $table}]
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [list \
+    1 {wrong # args: should be "::rivet::apache_table array_get tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table array_get tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table array_get tablename"} 1 1]
+
+test rivet-1.2aa13 {apache_table clear empties writable tables independently and protects headers_in} -body {
+    set request [::tclwire::HttpRequest new [dict create headers {host example.test cookie session=old}]]
+    set receiver [::tclwire::environment_test::OutputReceiver new]
+    set ::tclwire::environment_test::events {}
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request]
+        ::tclwire::io begin [::thread::id] $receiver 345
+        set before [$request snapshot]
+        set jar [$request cookie_jar]
+        ::tclwire::io response 201 Created {{X-Seed: seeded}}
+        ::rivet::headers add X-Multi first
+        ::rivet::headers add x-multi second
+        ::rivet::apache_table set err_headers_out X-Retained retained
+        ::rivet::apache_table set notes {Mode value Empty {}}
+        set result [list [::rivet::apache_table clear notes] \
+            [::rivet::apache_table array_get notes] \
+            [::rivet::apache_table clear headers_out] \
+            [::rivet::apache_table array_get headers_out] \
+            [::rivet::apache_table array_get err_headers_out] \
+            [::rivet::headers get X-Multi] \
+            [dict get [::tclwire::io response_descriptor] status]]
+        ::rivet::apache_table set headers_out X-New new
+        lappend result [::rivet::apache_table clear err_headers_out] \
+            [::rivet::apache_table array_get err_headers_out] \
+            [::rivet::apache_table array_get headers_out] \
+            [::rivet::apache_table clear err_headers_out]
+        set code [catch {::rivet::apache_table clear headers_in} message]
+        lappend result $code $message [expr {$before eq [$request snapshot]}] \
+            [expr {$jar eq [$request cookie_jar]}] [$jar get session]
+        set result
+    } finally {
+        catch {::tclwire::io end}
+        update
+        ::tclwire::app::end_request
+        $receiver destroy
+        $request destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{} {} {} {} {X-Retained retained} {} 201 {} {} {X-New new} {} 1 {apache_table headers_in is read-only} 1 1 old}
+
+test rivet-1.2aa14 {cleared subprocess_env stays empty until explicitly set and resets on the next request} -body {
+    set application [::tclwire::CApplication new \
+        [dict create docroot $project_root encoding utf-8 package tclwire::application hosts localhost]]
+    set descriptor [dict create method GET path / headers {host example.test}]
+    set request [::tclwire::HttpRequest new $descriptor]
+    set next_request [::tclwire::HttpRequest new $descriptor]
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_application [dict create application $application]
+        ::tclwire::app::begin_request [dict create request $request request_descriptor $descriptor]
+        set before [$request snapshot]
+        set result {}
+        # Cover both lazy and materialized tables.
+        foreach materialized {0 1} {
+            if {$materialized} {
+                ::tclwire::app::end_request
+                $request destroy
+                set request [::tclwire::HttpRequest new $descriptor]
+                ::tclwire::app::begin_request [dict create request $request request_descriptor $descriptor]
+            }
+            ::rivet::apache_table set subprocess_env Custom_Key value
+            if {$materialized} { ::rivet::load_env loaded }
+            lappend result [::rivet::apache_table clear subprocess_env] \
+                [::rivet::apache_table names subprocess_env] \
+                [::rivet::apache_table array_get subprocess_env] \
+                [::rivet::apache_table exists subprocess_env REQUEST_METHOD] \
+                [::rivet::apache_table get subprocess_env HTTP_HOST] \
+                [::rivet::env REQUEST_METHOD] \
+                [dict size [$request environment_cache]] \
+                [dict size [$request environment_overrides]]
+            ::rivet::load_env loaded
+            lappend result [array size loaded]
+        }
+        ::rivet::apache_table set subprocess_env {REQUEST_METHOD PATCH Empty {}}
+        lappend result [::rivet::apache_table array_get subprocess_env] \
+            [::rivet::apache_table exists subprocess_env Empty] \
+            [expr {$before eq [$request snapshot]}]
+        ::tclwire::app::end_request
+        ::tclwire::app::begin_request [dict create request $next_request request_descriptor $descriptor]
+        lappend result [::rivet::apache_table get subprocess_env REQUEST_METHOD] \
+            [::rivet::apache_table exists subprocess_env Custom_Key]
+        set result
+    } finally {
+        ::tclwire::app::end_request
+        ::tclwire::app::end_application
+        $request destroy
+        $next_request destroy
+        $application destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {{} {} {} 0 {} {} 0 0 0 {} {} {} 0 {} {} 0 0 0 {REQUEST_METHOD PATCH Empty {}} 1 1 GET 0}
+
+test rivet-1.2aa15 {apache_table clear rejects wrong arity and invalid tables} -body {
+    try {
+        ::tclwire::envs::rivet install
+        set result {}
+        foreach args {{clear} {clear notes extra} {clear notes extra extra}} {
+            lappend result [catch {::rivet::apache_table {*}$args} message] $message
+        }
+        foreach table {unknown headers_} {
+            lappend result [catch {::rivet::apache_table clear $table}]
+        }
+        set result
+    } finally {
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result [list \
+    1 {wrong # args: should be "::rivet::apache_table clear tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table clear tablename"} \
+    1 {wrong # args: should be "::rivet::apache_table clear tablename"} 1 1]
 
 test rivet-1.2ab {rivet catch and try rethrow abort and exit control flow} -body {
     catch {::tclwire::envs::rivet uninstall}
@@ -1150,6 +1539,53 @@ test rivet-1.2eb {rivet subprocess_env shares request-scoped overrides with env 
         catch {namespace delete ::rivet}
     }
 } -result {example.test {} {} 1 {two words} PATCH override.test {two words} GET example.test GET {}}
+
+test rivet-1.2ec {subprocess_env resolves individual keys lazily and load_env materializes it} -body {
+    set application [::tclwire::CApplication new \
+        [dict create docroot $project_root encoding utf-8 package tclwire::application hosts localhost]]
+    set descriptor [dict create method GET path / headers \
+        [dict create host example.test x-empty {} content-type text/plain]]
+    set request [::tclwire::HttpRequest new $descriptor]
+    set next_request [::tclwire::HttpRequest new $descriptor]
+    try {
+        ::tclwire::envs::rivet install
+        ::tclwire::app::begin_request [dict create request $request request_descriptor $descriptor]
+        # No application context: these lookups must not resolve DOCUMENT_ROOT.
+        set result [list [::rivet::apache_table get subprocess_env request_method] \
+            [::rivet::apache_table get subprocess_env http_host] \
+            [::rivet::apache_table get subprocess_env content_type] \
+            [::rivet::apache_table exists subprocess_env http_x_empty] \
+            [::rivet::apache_table exists subprocess_env missing]]
+        ::rivet::apache_table set subprocess_env {DOCUMENT_ROOT {} Custom_Key {} REQUEST_METHOD PATCH}
+        lappend result [::rivet::apache_table get subprocess_env document_root] \
+            [::rivet::apache_table exists subprocess_env custom_key] \
+            [::rivet::env REQUEST_METHOD] [dict size [$request environment_cache]]
+        ::tclwire::app::begin_application [dict create application $application]
+        set before [$request snapshot]
+        ::rivet::load_env loaded
+        lappend result $loaded(DOCUMENT_ROOT) $loaded(Custom_Key) $loaded(REQUEST_METHOD) \
+            [expr {[dict size [$request environment_cache]] > 0}]
+        ::rivet::apache_table set subprocess_env REQUEST_METHOD DELETE
+        lappend result [::rivet::apache_table get subprocess_env request_method]
+        ::rivet::load_env loaded
+        lappend result $loaded(REQUEST_METHOD) [expr {$before eq [$request snapshot]}]
+        ::tclwire::app::end_request
+        ::tclwire::app::begin_request [dict create request $next_request request_descriptor $descriptor]
+        lappend result [dict size [$next_request environment_cache]] \
+            [::rivet::apache_table get subprocess_env REQUEST_METHOD] \
+            [::rivet::apache_table exists subprocess_env Custom_Key]
+        set result
+    } finally {
+        ::tclwire::app::end_request
+        ::tclwire::app::end_application
+        $request destroy
+        $next_request destroy
+        $application destroy
+        catch {::tclwire::envs::rivet uninstall}
+        catch {namespace delete ::Rivet}
+        catch {namespace delete ::rivet}
+    }
+} -result {GET example.test text/plain 1 0 {} 1 PATCH 0 {} {} PATCH 1 DELETE DELETE 1 0 GET 0}
 
 test rivet-1.2f {rivet parser compiles mixed template content to Tcl} -body {
     set template {<h1>$title</h1>

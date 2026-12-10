@@ -195,6 +195,8 @@ oo::class create ::tclwire::HttpRequest {
     variable request
     variable cookie_jar
     variable environment_overrides
+    variable environment_cache
+    variable environment_cleared
     variable notes
     variable multipart_parts_cache
     variable multipart_parts_cached
@@ -217,6 +219,8 @@ oo::class create ::tclwire::HttpRequest {
         set request $request_descriptor
         set cookie_jar {}
         set environment_overrides {}
+        set environment_cache {}
+        set environment_cleared 0
         set notes {}
         set multipart_parts_cache {}
         set multipart_parts_cached 0
@@ -434,30 +438,29 @@ oo::class create ::tclwire::HttpRequest {
         return $default_value
     }
 
-    method set_headers {pairs} {
-        set count [llength $pairs]
-        if {$count % 2 != 0} {
-            error "list must have even number of elements"
-        }
-        if {$count == 0} {
-            return
-        }
+    # Rivet compatibility state is separate from the request descriptor.
+    # Only explicit load_env calls materialize the generated environment.
+    method environment_cache {} {
+        return $environment_cache
+    }
 
-        set headers [my headers]
-        foreach {name value} $pairs {
-            dict set headers [string tolower $name] $value
-        }
-        if {$cookie_jar ne {} && [dict exists $headers cookie] &&
-                [dict get $headers cookie] ne [my header cookie]} {
-            $cookie_jar destroy
-            set cookie_jar {}
-        }
-        dict set request headers $headers
-        return
+    method cache_environment {entries} {
+        set environment_cache $entries
     }
 
     method environment_overrides {} {
         return $environment_overrides
+    }
+
+    method environment_cleared {} {
+        return $environment_cleared
+    }
+
+    method clear_environment {} {
+        set environment_overrides {}
+        set environment_cache {}
+        set environment_cleared 1
+        return
     }
 
     method set_environment_overrides {pairs} {
@@ -468,6 +471,19 @@ oo::class create ::tclwire::HttpRequest {
             dict set environment_overrides [string toupper $name] [list $name $value]
         }
         return
+    }
+
+    method note_names {} {
+        return [dict keys $notes]
+    }
+
+    method clear_notes {} {
+        set notes {}
+        return
+    }
+
+    method note_exists {name} {
+        return [dict exists $notes [string tolower $name]]
     }
 
     method note {name} {

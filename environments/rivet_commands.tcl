@@ -25,6 +25,12 @@ namespace eval ::tclwire::envs::rivet {
     variable abort_code {}
     variable abort_exiting 0
     variable rivet_version 3.3.1tw
+    # Fixed CGI names, kept constant; values are resolved only on demand.
+    variable cgi_environment_names {
+        SERVER_SOFTWARE DOCUMENT_ROOT REQUEST_METHOD REQUEST_URI
+        SCRIPT_NAME SERVER_PROTOCOL QUERY_STRING REMOTE_ADDR REMOTE_PORT
+        HTTPS SCRIPT_FILENAME
+    }
     variable inspect_options {
         ServerInitScript
         GlobalInitScript
@@ -199,52 +205,111 @@ namespace eval ::tclwire::envs::rivet {
         return
     }
 
-    proc request_environment {} {
-        set application [::tclwire::app::current]
-        set request     [::tclwire::app::request]
-        set descriptor  [::tclwire::app::request_descriptor]
-
-        set request_uri [$request path]
-        if {[dict exists $descriptor target]} {
-            set request_uri [dict get $descriptor target]
+    # Resolve one entry without constructing the subprocess environment. An
+    # entry is {name value}; an empty list means absent, not an empty value.
+    proc environment_entry {name} {
+        set request [::tclwire::app::request]
+        set key [string toupper $name]
+        foreach entries [list [$request environment_overrides] [$request environment_cache]] {
+            if {[dict exists $entries $key]} {
+                return [dict get $entries $key]
+            }
         }
-        set server_protocol HTTP/1.1
-        if {[dict exists $descriptor version]} {
-            set server_protocol HTTP/[dict get $descriptor version]
+        if {[$request environment_cleared]} { return {} }
+        switch -exact -- $key {
+            SERVER_SOFTWARE { set value Tclwire/Rivet }
+            DOCUMENT_ROOT { set value [[::tclwire::app::current] document_root] }
+            REQUEST_METHOD { set value [$request method] }
+            REQUEST_URI {
+                set descriptor [::tclwire::app::request_descriptor]
+                set value [$request path]
+                if {[dict exists $descriptor target]} {
+                    set value [dict get $descriptor target]
+                }
+            }
+            SCRIPT_NAME { set value [$request path] }
+            SERVER_PROTOCOL {
+                set value HTTP/1.1
+                set descriptor [::tclwire::app::request_descriptor]
+                if {[dict exists $descriptor version]} {
+                    set value HTTP/[dict get $descriptor version]
+                }
+            }
+            QUERY_STRING { set value [$request query] }
+            REMOTE_ADDR { set value [$request client_host] }
+            REMOTE_PORT { set value [$request remote_port] }
+            HTTPS { set value [expr {[$request scheme] eq "https" ? "on" : "off"}] }
+            SCRIPT_FILENAME {
+                set value {}
+                catch {set value [[::tclwire::app::current] local_path [$request path]]}
+                if {$value eq {}} { return {} }
+            }
+            default {
+                if {$key ni {CONTENT_TYPE CONTENT_LENGTH} &&
+                        ![string match HTTP_* $key]} {
+                    return {}
+                }
+                # Preserve the CGI mapping even for header names containing
+                # underscores, including collisions with hyphenated names.
+                set entry {}
+                dict for {header value} [$request headers] {
+                    set variable [environment_header_name $header]
+                    if {$variable eq $key} {
+                        set entry [list $key $value]
+                    }
+                }
+                return $entry
+            }
         }
+        return [list $key $value]
+    }
 
-        set environment [dict create SERVER_SOFTWARE "Tclwire/Rivet" \
-                                     DOCUMENT_ROOT   [$application document_root] \
-                                     REQUEST_METHOD  [$request method] \
-                                     REQUEST_URI     $request_uri \
-                                     SCRIPT_NAME     [$request path] \
-                                     SERVER_PROTOCOL $server_protocol \
-                                     QUERY_STRING    [$request query] \
-                                     REMOTE_ADDR     [$request client_host] \
-                                     REMOTE_PORT     [$request remote_port]]
-
-        if {[$request scheme] eq "https"} {
-            dict set environment HTTPS on
-        } else {
-            dict set environment HTTPS off
+    proc environment_header_name {name} {
+        set variable [string toupper [string map {- _} $name]]
+        if {$variable ni {CONTENT_TYPE CONTENT_LENGTH}} {
+            set variable HTTP_$variable
         }
+        return $variable
+    }
 
-        set local_path {}
-        catch {set local_path [$application local_path [$request path]]}
-        if {$local_path ne {}} {
-            dict set environment SCRIPT_FILENAME $local_path
-        }
-
+    proc environment_names {} {
+        variable cgi_environment_names
+        set request [::tclwire::app::request]
+        if {[$request environment_cleared]} { return {} }
+        set names $cgi_environment_names
         dict for {name value} [$request headers] {
-            set variable [string toupper [string map {- _} $name]]
-            switch -exact -- $variable {
-                CONTENT_TYPE -
-                CONTENT_LENGTH {
-                    dict set environment $variable $value
+            lappend names [environment_header_name $name]
+        }
+        return $names
+    }
+
+    proc environment_table_names {} {
+        set request [::tclwire::app::request]
+        set names {}
+        foreach name [environment_names] {
+            dict set names $name $name
+        }
+        set generated $names
+        foreach entries [list [$request environment_cache] [$request environment_overrides]] {
+            dict for {canonical entry} $entries {
+                if {![dict exists $generated $canonical]} {
+                    dict set names $canonical [lindex $entry 0]
                 }
-                default {
-                    dict set environment HTTP_$variable $value
-                }
+            }
+        }
+        return [dict values $names]
+    }
+
+    proc request_environment {} {
+        set request [::tclwire::app::request]
+        set environment {}
+        set cache {}
+        foreach name [environment_names] {
+            set entry [environment_entry $name]
+            if {[llength $entry]} {
+                lassign $entry entry_name value
+                dict set environment $name $value
+                dict set cache $name [list $name $value]
             }
         }
         dict for {canonical entry} [$request environment_overrides] {
@@ -253,14 +318,17 @@ namespace eval ::tclwire::envs::rivet {
                 set name $canonical
             }
             dict set environment $name $value
+            dict set cache $canonical [list $name $value]
         }
+        $request cache_environment $cache
         return $environment
     }
 
     proc env {name} {
-        set environment [request_environment]
-        if {[dict exists $environment $name]} {
-            return [dict get $environment $name]
+        set entry [environment_entry $name]
+        if {[llength $entry] &&
+                ([lindex $entry 0] eq $name || $name in [environment_names])} {
+            return [lindex $entry 1]
         }
         return {}
     }
@@ -1709,11 +1777,127 @@ namespace eval ::tclwire::envs::rivet {
         proc ::rivet::apache_table {args} {
             lassign $args operation table key
             switch -exact -- $operation {
-                "get" {
-                    if {$table in {headers_in headers_out err_headers_out subprocess_env notes}} {
-                        if {[llength $args] != 3} {
-                            error "wrong # args: should be \"::rivet::apache_table get $table key\""
+                "clear" {
+                    if {[llength $args] != 2} {
+                        error "wrong # args: should be \"::rivet::apache_table clear tablename\""
+                    }
+                    set table [::tcl::prefix match \
+                        -message "notes|headers_in|headers_out|err_header_out|subprocess_env" \
+                        {notes headers_in headers_out err_headers_out subprocess_env} $table]
+                    switch -exact -- $table {
+                        headers_in {
+                            error "apache_table headers_in is read-only"
                         }
+                        notes {
+                            return [[::tclwire::app::request] clear_notes]
+                        }
+                        subprocess_env {
+                            return [[::tclwire::app::request] clear_environment]
+                        }
+                        headers_out - err_headers_out {
+                            foreach name [::rivet::apache_table names $table] {
+                                ::tclwire::http::io::header_remove $name $table
+                            }
+                        }
+                    }
+                }
+                "names" - "array_get" {
+                    if {[llength $args] != 2} {
+                        error "wrong # args: should be \"::rivet::apache_table $operation tablename\""
+                    }
+                    set table [::tcl::prefix match \
+                        -message "notes|headers_in|headers_out|err_header_out|subprocess_env" \
+                        {notes headers_in headers_out err_headers_out subprocess_env} $table]
+                    switch -exact -- $table {
+                        headers_in {
+                            set headers [[::tclwire::app::request] headers]
+                            if {$operation eq "array_get"} { return $headers }
+                            return [dict keys $headers]
+                        }
+                        notes {
+                            set request [::tclwire::app::request]
+                            set names [$request note_names]
+                            if {$operation eq "names"} { return $names }
+                            set pairs {}
+                            foreach name $names {
+                                lappend pairs $name [$request note $name]
+                            }
+                            return $pairs
+                        }
+                        subprocess_env {
+                            set names [::tclwire::envs::rivet::environment_table_names]
+                            if {$operation eq "names"} { return $names }
+                            # Resolve the snapshot without populating the cache;
+                            # only load_env materializes the environment table.
+                            set pairs {}
+                            foreach name $names {
+                                set entry [::tclwire::envs::rivet::environment_entry $name]
+                                if {[llength $entry]} {
+                                    lappend pairs $name [lindex $entry 1]
+                                }
+                            }
+                            return $pairs
+                        }
+                        headers_out - err_headers_out {
+                            if {$table eq "err_headers_out"} {
+                                set headers [::tclwire::io::retained_headers]
+                            } else {
+                                set headers [dict get [::tclwire::io response_descriptor] headers]
+                            }
+                            if {$operation eq "names"} {
+                                return [lmap header $headers {lindex $header 0}]
+                            }
+                            set pairs {}
+                            foreach header $headers {
+                                lappend pairs {*}$header
+                            }
+                            return $pairs
+                        }
+                    }
+                }
+                "exists" {
+                    if {[llength $args] < 2 || [llength $args] > 4} {
+                        error "wrong # args: should be \"::rivet::apache_table option tablename ?args?\""
+                    }
+                    set table [::tcl::prefix match \
+                        -message "notes|headers_in|headers_out|err_header_out|subprocess_env" \
+                        {notes headers_in headers_out err_headers_out subprocess_env} $table]
+                    if {[llength $args] != 3} {
+                        error "wrong # args: should be \"::rivet::apache_table $operation tablename key\""
+                    }
+                    # APR tests presence, so an empty value still exists.
+                    switch -exact -- $table {
+                        headers_in {
+                            set request [::tclwire::app::request]
+                            return [dict exists [$request headers] [string tolower $key]]
+                        }
+                        notes {
+                            set request [::tclwire::app::request]
+                            return [$request note_exists $key]
+                        }
+                        subprocess_env {
+                            return [expr {[llength [::tclwire::envs::rivet::environment_entry $key]] != 0}]
+                        }
+                        headers_out - err_headers_out {
+                            if {$table eq "err_headers_out"} {
+                                set headers [::tclwire::io::retained_headers]
+                            } else {
+                                set headers [dict get [::tclwire::io response_descriptor] headers]
+                            }
+                            foreach header $headers {
+                                if {[string equal -nocase [lindex $header 0] $key]} {
+                                    return 1
+                                }
+                            }
+                        }
+                    }
+                    return 0
+                }
+                "get" {
+                    if {[llength $args] != 3} {
+                        error "wrong # args: should be \"::rivet::apache_table get tablename key\""
+                    }
+                    if {$table in {headers_in headers_out err_headers_out subprocess_env notes}} {
                         if {$table eq "headers_in"} {
                             set request [::tclwire::app::request]
                             return [$request header $key]
@@ -1723,12 +1907,7 @@ namespace eval ::tclwire::envs::rivet {
                             return [$request note $key]
                         }
                         if {$table eq "subprocess_env"} {
-                            dict for {name value} [::tclwire::envs::rivet::request_environment] {
-                                if {[string equal -nocase $name $key]} {
-                                    return $value
-                                }
-                            }
-                            return {}
+                            return [lindex [::tclwire::envs::rivet::environment_entry $key] 1]
                         }
                         set response [::tclwire::io response_descriptor]
                         set headers [dict get $response headers]
@@ -1755,8 +1934,7 @@ namespace eval ::tclwire::envs::rivet {
                         }
                     }
                     if {$table eq "headers_in"} {
-                        set request [::tclwire::app::request]
-                        return [$request set_headers $pairs]
+                        error "apache_table headers_in is read-only"
                     }
                     if {$table eq "subprocess_env"} {
                         set request [::tclwire::app::request]

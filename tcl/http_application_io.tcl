@@ -171,7 +171,7 @@ namespace eval ::tclwire::http::io {
         return $value
     }
 
-    proc header_remove {name} {
+    proc header_remove {name {table headers_out}} {
         variable headers
         reset_if_needed
         if {![::tclwire::io::accepting_output]} {
@@ -179,6 +179,14 @@ namespace eval ::tclwire::http::io {
         }
         validate_header $name
 
+        if {$table eq "err_headers_out"} {
+            ::tclwire::io::send_event http_header {} \
+                [dict create action remove name $name table $table]
+            return
+        }
+        if {$table ne "headers_out"} {
+            error "unknown HTTP response header table: $table"
+        }
         set updated {}
         foreach header $headers {
             if {![matching_header [lindex $header 0] $name]} {

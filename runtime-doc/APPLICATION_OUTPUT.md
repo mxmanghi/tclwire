@@ -295,6 +295,36 @@ Cookie names, values, paths, and expiration values are validated.
 
 ## Headers Retained on Response Replacement
 
+Rivet's `apache_table` requires complete subcommand names. Its `headers_in`
+table is read-only: `set headers_in` raises an error rather than mutating the
+request descriptor or invalidating parsed cookies.
+
+`subprocess_env` resolves individual keys on demand, with explicit overrides
+taking precedence even when empty. `get`, `exists`, and `rivet::env` do not
+populate the full table. Explicit `rivet::load_env` calls materialize generated
+values into a request-scoped cache and copy the environment to a Tcl array.
+Later overrides take precedence over cached values. Neither the cache nor the
+overrides modify the request descriptor or carry over to another request.
+
+`apache_table names table` enumerates stored names, preserving duplicate
+response headers. For `subprocess_env`, it lists the fixed CGI names from the
+Rivet namespace constant, header-derived names, and custom entries without
+resolving values or populating the cache. Fixed CGI names may therefore be
+listed even when their values are unavailable. Environment names are
+deduplicated case-insensitively.
+
+`apache_table array_get table` returns a flat key/value list, preserving empty
+values and duplicate response-header entries. For `subprocess_env`, it resolves
+available values without populating the cache, omits unavailable entries, and
+honors explicit overrides. It requires exactly one table argument.
+
+`apache_table clear table` empties a writable table and returns an empty string.
+`headers_in` rejects clearing. Response-header clears emit removal events for
+the selected table, leaving the other table and response status intact.
+Clearing `subprocess_env` discards overrides and cached values and suppresses
+lazy generation for the rest of the request, even through `load_env`. Explicit
+setters can add entries afterward. A new request restores normal lazy behavior.
+
 Rivet's `apache_table get/set err_headers_out` manages a separate transaction-scoped
 collection. It survives `::tclwire::io response` replacement and is included in
 successful responses as well as errors. Batch `set` validates all entries before
