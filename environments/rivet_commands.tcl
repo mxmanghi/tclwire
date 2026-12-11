@@ -2,6 +2,8 @@
 #
 # Apache Rivet compatibility commands installed into ::rivet.
 
+package require tclwire::application::io 0.1
+package require tclwire::logger::client 0.1
 package require tclwire::content_generator_agent 0.1
 package require tclwire::http::codes 0.1
 package require tclwire::http::application::io 0.1

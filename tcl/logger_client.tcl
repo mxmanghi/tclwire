@@ -239,6 +239,7 @@ namespace eval ::tclwire::logger {
             }
             if {[dict exists $record worker_thread_id] &&
                     [dict get $record worker_thread_id] ne {}} {
+                package require tclwire::accounting 1.2
                 set account [::tclwire::accounting get_thread_account \
                     [dict get $record worker_thread_id]]
                 if {[dict get $account http_host] ne {}} {

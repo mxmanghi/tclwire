@@ -5,6 +5,7 @@ package require fileutil
 set project_root [file dirname [file dirname [file normalize [info script]]]]
 lappend auto_path $project_root
 
+package require tclwire::accounting 1.2
 package require tclwire::logger 0.1
 
 namespace eval ::tclwire::logger_test {

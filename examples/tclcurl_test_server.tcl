@@ -18,6 +18,7 @@ if {$::tclwire::test_application_root ni $::auto_path} {
     lappend ::auto_path $::tclwire::test_application_root
 }
 
+package require tclwire::http::application::io 0.1
 package require sha256
 package require base64
 

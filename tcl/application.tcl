@@ -21,12 +21,9 @@ package require TclOO
 package require tclwire::constants 0.1
 package require tclwire::application_configuration 0.1
 package require tclwire::application::io 0.1
-package require tclwire::http::application::io 0.1
 package require tclwire::http::errors 0.1
 package require tclwire::http::path 0.1
 package require tclwire::http::range 0.1
-package require tclwire::http::redirect 0.1
-package require tclwire::http::request 0.1
 package require tclwire::logger::client 0.1
 package require fileutil
 

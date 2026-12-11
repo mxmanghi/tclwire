@@ -2,6 +2,7 @@
 #
 # TclWire standard-channel application environment.
 
+package require tclwire::content_generator_agent 0.1
 package require tclwire::application::io 0.1
 package require tclwire::environment 0.1
 

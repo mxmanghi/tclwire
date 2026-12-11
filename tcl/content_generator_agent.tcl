@@ -2,6 +2,7 @@
 #
 # Reusable Content Generator Agent worker entrypoint.
 
+package require tclwire::http::multipart 0.1
 package require Thread
 package require TclOO
 package require tclwire::accounting 1.2
@@ -231,7 +232,7 @@ namespace eval ::tclwire::cga {
             foreach field {request request_descriptor} {
                 if {[dict exists $context_values $field]} {
                     dict set request_values $field \
-                        [dict get $context_values $field]
+                         [dict get $context_values $field]
                 }
             }
             if {[dict size $request_values]} {

@@ -13,6 +13,7 @@ set ::tclwire_runtime_root [file dirname [file dirname [file normalize [info scr
 set ::auto_path [linsert [lsearch -all -inline -not -exact \
     $::auto_path $::tclwire_runtime_root] 0 $::tclwire_runtime_root]
 
+package require tclwire::environment 0.1
 package require tclwire::support 0.1
 package require tclwire::constants 0.1
 package require tclwire::accounting 1.2

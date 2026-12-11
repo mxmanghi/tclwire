@@ -13,6 +13,7 @@ namespace eval ::tclwire {}
 
 oo::class create ::tclwire::ApplicationDispatcher {
     variable applications application_configurations
+    variable cga_script_template
     variable default_application project_root run_directory owned_pools
 
     constructor {application_config} {
@@ -27,12 +28,21 @@ oo::class create ::tclwire::ApplicationDispatcher {
         # Cache the top-level runtime state used while normalizing each
         # application descriptor and later while dispatching requests.
 
-        set applications        [dict get $application_config applications]
-        set application_configurations [dict create]
-        set default_application [dict get $application_config default_application]
-        set project_root        [::tclwire::support project_root]
-        set run_directory       [file normalize [pwd]]
-        set owned_pools         {}
+        set applications                [dict get $application_config applications]
+        set application_configurations  [dict create]
+        set default_application         [dict get $application_config default_application]
+        set project_root                [::tclwire::support project_root]
+        set run_directory               [file normalize [pwd]]
+        set owned_pools                 {}
+
+        # Read the worker template once during setup, before creating any pools.
+        set template_channel [open [file join $project_root tcl cga-script.tcl.fmt] r]
+        try {
+            fconfigure $template_channel -encoding utf-8
+            set cga_script_template [read $template_channel]
+        } finally {
+            close $template_channel
+        }
 
         # Global docroot and encoding are fallbacks.  They are copied into an
         # application descriptor only when that descriptor does not name its
@@ -55,6 +65,9 @@ oo::class create ::tclwire::ApplicationDispatcher {
                                          logfile     {} \
                                          logerr      {} \
                                          server_path {}]
+
+        #
+
         if {[dict exists $application_config host]} {
             dict set server_defaults hostname [dict get $application_config host]
         }
@@ -77,20 +90,22 @@ oo::class create ::tclwire::ApplicationDispatcher {
         # Normalize class names in the default descriptor once because every
         # non-default application inherits from this loaded descriptor.
 
-        set default_descriptor [::tclwire::normalize_application_descriptor_classes \
-                                        [dict get $applications $default_application]]
+        set default_descriptor \
+            [::tclwire::normalize_application_descriptor_classes [dict get $applications $default_application]]
         if {[dict exists $default_descriptor aliases]} {
-            set default_descriptor [my merge_application_aliases \
-                [dict create aliases $default_aliases] $default_descriptor]
+            set default_descriptor \
+                    [my merge_application_aliases [dict create aliases $default_aliases] $default_descriptor]
         } else {
             dict set default_descriptor aliases $default_aliases
         }
+
         dict for {application_id original_descriptor} $applications {
 
             # Work on a normalized copy and remember which fields were present
             # in the original descriptor.  After inheritance these booleans tell
             # us whether a value was explicitly configured here or merely
             # inherited from the default application.
+
             set descriptor  \
                 [::tclwire::normalize_application_descriptor_classes $original_descriptor]
             set had_hosts           [dict exists $original_descriptor hosts]
@@ -101,13 +116,14 @@ oo::class create ::tclwire::ApplicationDispatcher {
             set explicit_chore_class [dict exists $original_descriptor chore_class]
 
             # In this context 'loader' means the descriptor fields that tell the
-            # worker how the application class gets made available before it is instantiated.
+            # worker how the application class is made available before it is instantiated.
             # Specifically:
             #
             #   - package: load the application implementation with package require ...
             #   - file: load/source a Tcl file containing the application implementation
-            #   - reload_on_request: if enabled, retire the worker after each
-            #     request so the replacement worker sources the current file
+            #   - reload_on_request: if enabled, let the worker each after each
+            #     request is server so the replacement worker sources the code back from
+            #     latest version of its file. Much needed when developing and debugging
             #
             # So 'inherited loader' means: a non-default application inherited package,
             # file, or reload behavior from the default application descriptor.
@@ -122,6 +138,7 @@ oo::class create ::tclwire::ApplicationDispatcher {
             set suppress_inherited_loader 0
 
             if {$application_id ne $default_application} {
+
                 # Non-default applications inherit the default application as a
                 # template.  Pool policy is a shallow option dictionary, so host
                 # descriptors override only the policy keys they name.
@@ -262,8 +279,7 @@ oo::class create ::tclwire::ApplicationDispatcher {
             # Build the ordered search path used to resolve relative
             # application source files and chore files.
             dict set descriptor application_paths [my application_paths $descriptor]
-            if {[dict exists $descriptor file] &&
-                    [dict get $descriptor file] ne {}} {
+            if {[dict exists $descriptor file] && [dict get $descriptor file] ne {}} {
                 dict set descriptor file [my resolve_application_file $application_id $descriptor file]
             }
             if {[dict exists $descriptor chore] &&
@@ -437,71 +453,28 @@ oo::class create ::tclwire::ApplicationDispatcher {
 
         set loader {}
         if {[dict exists $application_descriptor file] &&
-            [dict get $application_descriptor file] ne {}} {
-
-            set loader [list namespace eval ::tclwire::app \
-                [list source [dict get $application_descriptor file]]]
+            [dict get    $application_descriptor file] ne {}} {
+            set loader [list namespace eval ::tclwire::app [list source [dict get $application_descriptor file]]]
         } elseif {[dict exists $application_descriptor package] &&
-                [dict get $application_descriptor package] ne {}} {
+                  [dict get $application_descriptor package] ne {}} {
             set loader [list package require \
                 [dict get $application_descriptor package] 0.1]
         }
+
         set exit_pool_notification [format {
             catch {::tclwire::tpba notify_workload_transition %s thread-exit}
             catch {::tclwire::tpba request [dict create operation remove_worker \
                                                         pool_key %s \
                                                         worker_id [::thread::id]]}
         } [list $pool_key] [list $pool_key]]
-        set initialize_cga [list \
-            ::tclwire::cga::initialize \
-            $pool_key [$application_configuration serialize]]
-        return [format {
-            set application_paths %s
-            set inherited_paths {}
-            foreach directory $auto_path {
-                if {$directory ni $application_paths} {
-                    lappend inherited_paths $directory
-                }
-            }
-            set auto_path [concat $application_paths $inherited_paths]
-            # Replace cached package registrations before requiring any
-            # runtime dependency, so installed copies cannot be mixed with
-            # the application and runtime loaded from these paths.
-            foreach directory [lreverse $application_paths] {
-                set pkg_index [file join $directory pkgIndex.tcl]
-                if {[file isfile $pkg_index]} {
-                    set dir $directory
-                    source $pkg_index
-                    unset dir
-                }
-            }
-            package require Thread
-            package require tclwire::accounting 1.2
-            package require tclwire::content_generator_agent 0.1
-            %s
-            # This command runs in the new CGA worker interpreter.  It creates
-            # and initializes the application object once for this application
-            # pool member; future runtime reconfiguration should replace the
-            # pool and retire these threads, not alter the application contract
-            # request by request.
-            %s
-            ::tclwire::cga::configure_thread_exit_command \
-                [list after 0 [list ::thread::release [::thread::id]]]
 
-            proc demand_thread_exit {} {
-                ::thread::release [::thread::id]
-            }
+        set initialize_cga \
+            [list ::tclwire::cga::initialize $pool_key [$application_configuration serialize]]
 
-            proc application_signal {args} {
-                ::tclwire::cga::signal {*}$args
-            }
-
-            ::thread::wait
-            ::tclwire::cga::shutdown
-            %s
-            ::tclwire::accounting remove_thread [::thread::id]
-        } [list $application_paths] $loader $initialize_cga \
-            $exit_pool_notification]
+        return [format $cga_script_template [list $application_paths] \
+                                                  $loader             \
+                                                  $initialize_cga     \
+                                                  $exit_pool_notification]
     }
 
     method start {} {
@@ -515,19 +488,17 @@ oo::class create ::tclwire::ApplicationDispatcher {
             # asking the TPBA to create a worker pool associated to the application
             # which will have the script composed by [worker_script]
 
-            set response [::tclwire::tpba request \
-                        [dict create operation      create_pool  \
+            set wscript [my worker_script [my application_configuration $application_id] $key]
+            set tdbareq [dict create operation      create_pool  \
                                      pool_key       $key         \
-                                     worker_script  [my worker_script \
-                                                        [my application_configuration $application_id] \
-                                                        $key] \
-                                     policy         $policy \
+                                     worker_script  $wscript     \
+                                     policy         $policy      \
                                      descriptor     [dict create kind        application \
                                                                  application $application_id \
                                                                  family      application \
                                                                  class       [dict get $descriptor class] \
-                                                                 hosts       [dict get $descriptor hosts]]]]
-
+                                                                 hosts       [dict get $descriptor hosts]]]
+            set response [::tclwire::tpba request $tdbareq]
             if {![dict get $response ok]} {
                 my stop
                 error [dict get $response error]
@@ -539,9 +510,9 @@ oo::class create ::tclwire::ApplicationDispatcher {
 
     method stop {} {
         foreach key $owned_pools {
-            catch {::tclwire::tpba request [dict create \
-                operation destroy_pool \
-                pool_key $key]}
+            catch {
+                ::tclwire::tpba request [dict create operation destroy_pool pool_key $key]
+            }
         }
         set owned_pools {}
         return

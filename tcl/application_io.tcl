@@ -2,17 +2,29 @@
 #
 # Transaction-scoped output bridge used by Content Generator Agents.
 
-package require tclwire::http::errors 0.1
+package require tclwire::http::errors       0.1
 package require Thread
-package require tclwire::constants 0.1
-package require tclwire::body_transfer 0.1
-package require tclwire::logger::client 0.1
+package require tclwire::constants          0.1
+package require tclwire::body_transfer      0.1
+package require tclwire::logger::client     0.1
 
 namespace eval ::tclwire {}
 
 namespace eval ::tclwire::io {
     # Each registration contains {MIME-type append-application-charset}.
     # Seed the registry at package load; it persists across transactions.
+
+    # this is a dictionary of the most common mime types. For
+    # speed we map file types to their corresponding mime type
+    # using this data and resort to tcllib's mime package only
+    # for more exotic file types.
+    # The dictionary values are 2 element lists conveying the
+    #
+    #  - mime type
+    #  - boolean (0 for binaries, 1 for text files). This flas is
+    #    used to control charset specification in HTTP headers
+    #    
+
     variable mime_types {
         .css  {text/css 1}
         .gif  {image/gif 0}
@@ -32,20 +44,20 @@ namespace eval ::tclwire::io {
         .webp {image/webp 0}
         .xml  {application/xml 1}
     }
-    variable active 0
-    variable response_state inactive
-    variable connection_thread_id {}
-    variable connection_agent_id {}
-    variable transaction_id {}
-    variable output_sequence 0
-    variable output_buffer {}
-    variable output_body_mode {}
-    variable response_metadata {}
-    variable err_headers_out {}
-    variable application_request {}
-    variable application_object {}
-    variable response_prepared 0
-    variable delegated_source 0
+    variable active                 0
+    variable response_state         inactive
+    variable connection_thread_id   {}
+    variable connection_agent_id    {}
+    variable transaction_id         {}
+    variable output_sequence        0
+    variable output_buffer          {}
+    variable output_body_mode       {}
+    variable response_metadata      {}
+    variable err_headers_out        {}
+    variable application_request    {}
+    variable application_object     {}
+    variable response_prepared      0
+    variable delegated_source       0
 
     proc begin {thread_id agent_id tx_id} {
         variable err_headers_out
@@ -79,11 +91,11 @@ namespace eval ::tclwire::io {
                                               body_mode  text    \
                                               encoding   {}]
         set application_request {}
-        set application_object     {}
-        set response_prepared    0
-        set delegated_source     0
-        set response_state       open
-        set active               1
+        set application_object  {}
+        set response_prepared   0
+        set delegated_source    0
+        set response_state      open
+        set active              1
         return
     }
 
@@ -477,8 +489,9 @@ namespace eval ::tclwire::io {
         variable mime_types
         if {![regexp {^\.[^./\\[:space:][:cntrl:]]+$} $extension]} {
             if {[catch {
+                set log_ext [::tclwire::logger::log_value $extension]
                 ::tclwire::logger::log_error register_mime_type \
-                    "invalid extension=[::tclwire::logger::log_value $extension]: file extension must be a single suffix beginning with a dot" error
+                    "invalid extension=$log_ext: file extension must be a single suffix beginning with a dot" error
             }]} {
                 error "file extension must be a single suffix beginning with a dot"
             }
@@ -486,8 +499,9 @@ namespace eval ::tclwire::io {
         }
         if {![regexp {^[A-Za-z0-9!#$%&'*+.^_`|~-]+/[A-Za-z0-9!#$%&'*+.^_`|~-]+$} $mime_type]} {
             if {[catch {
+                set log_mime_type [::tclwire::logger::log_value $mime_type]
                 ::tclwire::logger::log_error register_mime_type \
-                    "invalid mime_type=[::tclwire::logger::log_value $mime_type]: MIME type must be a type/subtype without parameters" error
+                    "invalid mime_type=$log_mime_type: MIME type must be a type/subtype without parameters" error
             }]} {
                 error "MIME type must be a type/subtype without parameters"
             }

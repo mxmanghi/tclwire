@@ -2,6 +2,7 @@
 #
 # Line-oriented TclWire console command protocol and JSON response helpers.
 
+package require tclwire::diagnostics 0.1
 package require json
 package require json::write
 package require tclwire::constants 0.1

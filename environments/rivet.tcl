@@ -2,6 +2,8 @@
 #
 # TclWire Apache Rivet compatibility application environment.
 
+package require tclwire::stdchans 0.1
+package require tclwire::content_generator_agent 0.1
 package require tclwire::environment 0.1
 
 source [file join [file dirname [info script]] rivet_app.tcl]

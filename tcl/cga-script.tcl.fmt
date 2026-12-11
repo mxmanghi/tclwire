@@ -1,0 +1,50 @@
+# CGA worker script template, expanded by ApplicationDispatcher with format.
+# Arguments: application paths, loader, CGA initialization, pool exit notification.
+# Escape literal percent signs by doubling them.
+
+set application_paths %s
+set inherited_paths {}
+foreach directory $auto_path {
+    if {$directory ni $application_paths} {
+        lappend inherited_paths $directory
+    }
+}
+set auto_path [concat $application_paths $inherited_paths]
+
+# Replace cached package registrations before requiring any
+# runtime dependency, so installed copies cannot be mixed with
+# the application and runtime loaded from these paths.
+foreach directory [lreverse $application_paths] {
+    set pkg_index [file join $directory pkgIndex.tcl]
+    if {[file isfile $pkg_index]} {
+        set dir $directory
+        source $pkg_index
+        unset dir
+    }
+}
+package require Thread
+package require tclwire::accounting 1.2
+package require tclwire::content_generator_agent 0.1
+%s
+
+# This command runs in the new CGA worker interpreter.  It creates
+# and initializes the application object once for this application
+# pool member; future runtime reconfiguration should replace the
+# pool and retire these threads, not alter the application contract
+# request by request.
+%s
+::tclwire::cga::configure_thread_exit_command \
+    [list after 0 [list ::thread::release [::thread::id]]]
+
+proc demand_thread_exit {} {
+    ::thread::release [::thread::id]
+}
+
+proc application_signal {args} {
+    ::tclwire::cga::signal {*}$args
+}
+
+::thread::wait
+::tclwire::cga::shutdown
+%s
+::tclwire::accounting remove_thread [::thread::id]

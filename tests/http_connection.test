@@ -1306,6 +1306,7 @@ test http-connection-1.12 {applications can stream chunked responses} -setup {
     set streaming_status [makeFile {} streaming-status.txt]
     set streaming_application [makeFile [format {
 package require tclwire::application 0.1
+package require tclwire::http::application::io 0.1
 
 oo::class create ::tclwire::http_connection_test::StreamingApplication {
     superclass ::tclwire::CApplication
@@ -1947,6 +1948,7 @@ test http-download-1.1 {file, range, HEAD and cross-thread channel downloads} -s
     close $writer
     set download_application [makeFile [format {
 package require tclwire::application 0.1
+package require tclwire::http::application::io 0.1
 oo::class create ::tclwire::http_connection_test::DownloadApplication {
     superclass ::tclwire::CApplication
     method handle_request {request} {
@@ -2041,6 +2043,7 @@ encoding = "utf-8"
 test http-retained-headers-1.1 {retained headers survive replacement and fallback errors on the wire} -setup {
 set retained_application [makeFile {
     package require tclwire::application 0.1
+    package require tclwire::http::application::io 0.1
     oo::class create ::tclwire::http_connection_test::RetainedApplication {
         superclass ::tclwire::CApplication
         method handle_request {request} {

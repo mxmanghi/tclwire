@@ -3,6 +3,9 @@
 # Default application class for the TclWire Apache Rivet compatibility
 # environment.
 
+package require tclwire::template_cache 0.1
+package require tclwire::http::application::io 0.1
+package require tclwire::content_generator_agent 0.1
 package require tclwire::application 0.1
 
 source [file join [file dirname [info script]] rivet_commands.tcl]

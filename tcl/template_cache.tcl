@@ -3,6 +3,8 @@
 # Cache parsed template scripts by normalized file path and optional loader
 # qualifiers, such as a source encoding.
 
+package require TclOO
+
 namespace eval ::tclwire {}
 
 oo::class create ::tclwire::TemplateCache {

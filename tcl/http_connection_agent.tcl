@@ -2,6 +2,10 @@
 #
 # HTTP specialization of the protocol-independent ConnectionAgent.
 
+package require Thread
+package require tclwire::accounting 1.2
+package require tclwire::http::message 0.1
+package require tclwire::transaction_descriptor 0.1
 package require TclOO
 package require tclwire::body_transfer      0.1
 package require tclwire::connection_agent   0.1
