@@ -28,7 +28,7 @@ oo::class create ::tclwire::ConsoleConnectionAgent {
         set logger [::tclwire::logger::Client new console]
 
         chan configure $channel -blocking 0 -buffering line \
-            -translation lf -encoding utf-8
+                                -translation lf -encoding utf-8
         chan event $channel readable [list [self] readable]
     }
 
@@ -63,8 +63,7 @@ oo::class create ::tclwire::ConsoleConnectionAgent {
         }
 
         while {[set newline [string first "\n" $input_buffer]] >= 0} {
-            set line [string trimright \
-                [string range $input_buffer 0 $newline-1] "\r"]
+            set line [string trimright [string range $input_buffer 0 $newline-1] "\r"]
             set input_buffer [string range $input_buffer $newline+1 end]
             my handle_command $line
             if {$closed} {
@@ -78,17 +77,15 @@ oo::class create ::tclwire::ConsoleConnectionAgent {
         set words [regexp -all -inline {\S+} [string trim $line]]
         if {[llength $words] > 0} {
             catch {
+                current_cmd [string toupper [lindex $words 0]]
                 ::tclwire::accounting increment_connection_request_count \
-                    $connection_key \
-                    [dict create \
-                        current_command [string toupper [lindex $words 0]]]
+                    $connection_key [dict create current_command $current_cmd]
             }
         }
         set response [::tclwire::console dispatch $line]
         my write_response $response
 
-        if {[llength $words] > 0 &&
-                [string toupper [lindex $words 0]] eq "SHUT"} {
+        if {[llength $words] > 0 && [string toupper [lindex $words 0]] eq "SHUT"} {
             after idle [list {*}$shutdown_command]
         }
         return

@@ -89,34 +89,36 @@ oo::class create ::tclwire::ConsoleReactor {
     method accept {channel args} {
         set connection_id [incr next_connection_id]
         set connection_key "console:$connection_id"
+
         catch {
             ::tclwire::accounting record_connection_opened $connection_key \
-                [dict create \
-                    connection_id $connection_id \
-                    protocol console \
-                    service_id console \
-                    listener_host unix \
-                    listener_port $socket_path \
-                    peer_host local \
-                    peer_port {} \
-                    secure 0 \
-                    pool_key console \
-                    worker_thread_id [::thread::id] \
-                    agent_class ::tclwire::ConsoleConnectionAgent \
-                    status open]
+                [dict create    connection_id   $connection_id \
+                                protocol        console \
+                                service_id      console \
+                                listener_host   unix \
+                                listener_port   $socket_path \
+                                peer_host       local \
+                                peer_port       {} \
+                                secure          0 \
+                                pool_key        console \
+                                worker_thread_id [::thread::id] \
+                                agent_class     ::tclwire::ConsoleConnectionAgent \
+                                status          open]
         }
+
         if {[catch {
-            set agent [::tclwire::ConsoleConnectionAgent new \
-                $channel $connection_id $connection_key $socket_path \
-                $shutdown_command]
+            set agent [::tclwire::ConsoleConnectionAgent new $channel           \
+                                                             $connection_id     \
+                                                             $connection_key    \
+                                                             $socket_path       \
+                                                             $shutdown_command]
             dict set connections $connection_key $agent
-            ::tclwire::accounting update_connection $connection_key \
-                [dict create agent_id $agent]
+            ::tclwire::accounting update_connection $connection_key [dict create agent_id $agent]
         } message options]} {
             catch {
-                set close_record [::tclwire::accounting record_connection_closed $connection_key \
-                    [dict create status failed close_reason startup_failed \
-                                 transport_error $message]]
+
+                set connection_cmd [dict create status failed close_reason startup_failed transport_error $message]
+                set close_record [::tclwire::accounting record_connection_closed $connection_key $connection_cmd]
                 $logger log_connection_closed $close_record
             }
             return -options $options $message
