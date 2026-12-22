@@ -1,0 +1,55 @@
+package require tcltest
+namespace import ::tcltest::*
+
+set project_root [file dirname [file dirname [file normalize [info script]]]]
+lappend auto_path $project_root
+
+# Discover registrations without loading implementations into the test interpreter.
+set catalog [interp create]
+try {
+    $catalog eval [list set dir $project_root]
+    $catalog eval [list source [file join $project_root pkgIndex.tcl]]
+    set packages [$catalog eval {lsort [package names]}]
+    foreach name $packages {
+        if {![string match tclwire::* $name]} {
+            continue
+        }
+        test package-dependencies-$name {package loads in a fresh interpreter} -body {
+            set child [interp create]
+            try {
+                $child eval [list lappend auto_path $project_root]
+                $child eval {set argv0 package-dependencies.test}
+                $child eval [list package require $name]
+                set loaded 1
+            } finally {
+                interp delete $child
+            }
+        } -result 1
+    }
+} finally {
+    interp delete $catalog
+}
+
+test package-dependencies-application {application classes do not preload unused helpers} -body {
+    set child [interp create]
+    try {
+        $child eval [list lappend auto_path $project_root]
+        $child eval {
+            package require tclwire::application 0.1
+            set loaded {}
+            foreach name {
+                tclwire::application::tools
+                tclwire::http::application::io
+                tclwire::http::redirect
+                tclwire::http::request
+            } {
+                lappend loaded [catch {package present $name}]
+            }
+            set loaded
+        }
+    } finally {
+        interp delete $child
+    }
+} -result {1 1 1 1}
+
+cleanupTests
